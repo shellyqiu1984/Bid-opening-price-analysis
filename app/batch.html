@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批量开标价格分析 · 国网投标价格分析系统</title>
+<link rel="stylesheet" href="batch.css">
+</head>
+<body class="b-body">
+
+<header class="b-topbar">
+  <div class="b-topbar-inner">
+    <a class="b-brand" href="batch.html">
+      <span class="b-brand-mark">价</span>
+      <span><b>国网投标价格分析系统</b><small>BID PRICE WORKBENCH</small></span>
+    </a>
+    <nav class="b-nav">
+      <a class="active" href="batch.html">单标段计算</a>
+      <a href="multi.html">多标段计算</a>
+      <a href="win.html">中标结果比对</a>
+      <a href="stat.html">中标结果统计</a>
+    </nav>
+    <span class="b-top-note">本地离线运行 · 数据不上传</span>
+  </div>
+</header>
+
+<main class="b-container">
+
+  <div class="b-page-head">
+    <div class="b-page-icon" aria-hidden="true">▦</div>
+    <div>
+      <h1>价格得分计算</h1>
+    </div>
+    <div class="b-page-actions">
+      <button class="b-btn" type="button" id="openRules">计算规则</button>
+    </div>
+  </div>
+
+  <!-- 参数 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">⚙</div>
+      <div>
+        <h2>评分方法与参数设置</h2>
+        <p id="methodDesc">当前项目：区间平均价浮动法（金额）</p>
+      </div>
+      <div class="b-head-actions">
+        <button class="b-btn sm" type="button" id="saveParams">保存参数</button>
+        <button class="b-btn sm" type="button" id="loadParams" disabled>载入参数</button>
+        <button class="b-link" type="button" id="openRules2">查看计算规则</button>
+      </div>
+    </div>
+
+    <div class="b-methods" id="methodRow">
+      <button class="b-method active" type="button" data-method="interval_amount">
+        <b>区间平均价浮动法(金额)</b>
+        <small>金额报价</small>
+      </button>
+      <button class="b-method" type="button" data-method="interval_rate">
+        <b>区间平均价浮动法(折扣率)</b>
+        <small>折扣率报价</small>
+      </button>
+      <button class="b-method" type="button" data-method="curve_amount">
+        <b>区间平均下浮双边曲线算法(金额)</b>
+        <small>双边曲线</small>
+      </button>
+      <button class="b-method" type="button" data-method="curve_rate">
+        <b>区间平均下浮双边曲线算法(折扣率)</b>
+        <small>双边曲线</small>
+      </button>
+      <button class="b-method" type="button" data-method="composite">
+        <b>区间复合平均价浮动法</b>
+        <small>复合基准价</small>
+      </button>
+      <button class="b-method" type="button" data-method="inner_mongolia">
+        <b>内蒙古电力经济标</b>
+        <small>地区规则</small>
+      </button>
+    </div>
+
+    <div class="b-params" id="paramGrid">
+      <label class="b-field">
+        <span>开标日期</span>
+        <input type="date" id="pDate">
+        <small>写入导出表格的项目信息</small>
+      </label>
+      <label class="b-field wide">
+        <span>项目名称</span>
+        <input type="text" id="pProject" maxlength="100" autocomplete="off" placeholder="用于结果页与导出文件命名">
+      </label>
+
+      <!-- 区间系数（区间平均价浮动法 / 复合平均价 / 内蒙古） -->
+      <label class="b-field" data-p="w1">
+        <span id="w1Label">区间下限系数 W1(%)</span>
+        <input type="number" id="pW1" step="0.1" inputmode="decimal">
+        <small id="w1Hint">如 -15 表示下浮 15%</small>
+      </label>
+      <label class="b-field" data-p="w2">
+        <span id="w2Label">区间上限系数 W2(%)</span>
+        <input type="number" id="pW2" step="0.1" inputmode="decimal">
+        <small id="w2Hint">如 10 表示上浮 10%</small>
+      </label>
+
+      <!-- 双边曲线：比例系数与下浮 -->
+      <label class="b-field" data-p="f1">
+        <span>区间下限比例 F1</span>
+        <input type="number" id="pF1" step="0.01" inputmode="decimal">
+        <small>有效区间 = [F1×A1, F2×A1]</small>
+      </label>
+      <label class="b-field" data-p="f2">
+        <span>区间上限比例 F2</span>
+        <input type="number" id="pF2" step="0.01" inputmode="decimal">
+        <small>默认 1.15；按不含本数取区间</small>
+      </label>
+      <label class="b-field" data-p="downA">
+        <span>下浮比例 a(%)</span>
+        <input type="number" id="pDownA" step="0.1" inputmode="decimal">
+        <small>基准价 = A2 × (1 − a)</small>
+      </label>
+      <label class="b-field" data-p="powN">
+        <span>曲线指数 n（报价 ≥ 基准价）</span>
+        <input type="number" id="pPowN" step="0.01" inputmode="decimal">
+        <small>得分 = (B / P)^n × 100</small>
+      </label>
+      <label class="b-field" data-p="powM">
+        <span>曲线指数 m（报价 &lt; 基准价）</span>
+        <input type="number" id="pPowM" step="0.01" inputmode="decimal">
+        <small>得分 = (P / B)^m × 100</small>
+      </label>
+
+      <!-- 内蒙古：现场抽取的浮动系数 -->
+      <label class="b-field" data-p="imFloat">
+        <span>浮动系数（开标抽取档位）</span>
+        <select id="pImFloat">
+          <option value="-3">−3.0%</option>
+          <option value="-2.5">−2.5%</option>
+          <option value="-2">−2.0%</option>
+          <option value="-1.5">−1.5%</option>
+          <option value="-1">−1.0%</option>
+          <option value="-0.5">−0.5%</option>
+          <option value="0.5" selected>+0.5%</option>
+          <option value="1">+1.0%</option>
+          <option value="1.5">+1.5%</option>
+          <option value="2">+2.0%</option>
+        </select>
+        <small>−3%～+2%，0.5% 一档，除 0 档共 10 档</small>
+      </label>
+
+      <label class="b-field" data-p="n1">
+        <span id="n1Label">报价 ≥ 基准价扣分 n1</span>
+        <input type="number" id="pN1" step="0.01" inputmode="decimal">
+        <small id="n1Hint">每高于基准价 1% 扣 n1 分</small>
+      </label>
+      <label class="b-field" data-p="n2">
+        <span id="n2Label">报价 &lt; 基准价扣分 n2</span>
+        <input type="number" id="pN2" step="0.01" inputmode="decimal">
+        <small id="n2Hint">每低于基准价 1% 扣 n2 分</small>
+      </label>
+      <label class="b-field" data-p="c">
+        <span id="cLabel">基准价浮动系数 C(%)</span>
+        <input type="number" id="pC" step="0.01" inputmode="decimal">
+        <small id="cHint">正数表示下浮</small>
+      </label>
+      <label class="b-field" data-p="dir">
+        <span>基准价公式</span>
+        <select id="pDir">
+          <option value="minus">A × (1 − C)（下浮）</option>
+          <option value="plus">A × (1 + C)（上浮）</option>
+        </select>
+        <small>按招标文件口径选择</small>
+      </label>
+
+      <label class="b-field" data-p="cap">
+        <span id="capLabel">最高投标价(万元)</span>
+        <input type="number" id="pCap" step="0.01" inputmode="decimal">
+        <small id="capHint">超过按废标；0 表示不限制</small>
+      </label>
+      <label class="b-field" data-p="weight">
+        <span id="weightLabel">价格评分权重(%)</span>
+        <input type="number" id="pWeight" step="0.1" inputmode="decimal">
+        <small id="weightHint">最终得分 = 百分制 × 权重 / 100</small>
+      </label>
+      <label class="b-field" data-p="abnormal">
+        <span>异常报价倍数</span>
+        <input type="number" id="pAbnormal" step="1" inputmode="numeric">
+        <small id="abnormalHint">高于/低于其余均价该倍数即废标</small>
+      </label>
+      <label class="b-field" data-p="round">
+        <span>得分精度</span>
+        <span class="b-check"><input type="checkbox" id="pRound"> 保留 2 位小数</span>
+      </label>
+    </div>
+  </section>
+
+  <!-- 录入 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">▤</div>
+      <div>
+        <h2>投标人报价录入</h2>
+        <p id="entryHint">支持 .xlsx / .csv / .mhtml 网页，列：分标名称、分包名称、投标人名称、投标价格（万元）</p>
+      </div>
+      <span class="b-count-badge" id="rowCount">0 行</span>
+    </div>
+
+    <div class="b-toolbar">
+      <button class="b-btn primary" type="button" id="importBtn">导入 Excel</button>
+      <input type="file" id="fileInput" accept=".xlsx,.csv,.txt,.html,.htm,.mhtml,.mht" hidden>
+      <button class="b-btn" type="button" id="addRowBtn">＋ 添加投标人</button>
+      <button class="b-btn danger" type="button" id="clearBtn">清空</button>
+      <span class="b-import-status" id="importStatus"></span>
+      <button class="b-btn primary calc" type="button" id="calcBtn">开始计算</button>
+    </div>
+
+    <div class="b-table-wrap" id="entryWrap">
+      <table class="b-entry-table">
+        <thead>
+          <tr>
+            <th class="b-idx">序号</th>
+            <th style="width:30%">分标名称</th>
+            <th style="width:18%">分包名称</th>
+            <th>投标人名称</th>
+            <th style="width:150px" id="priceHeader">投标价格(万元)</th>
+            <th class="b-op">操作</th>
+          </tr>
+        </thead>
+        <tbody id="entryBody"></tbody>
+      </table>
+      <div class="b-empty" id="entryEmpty">
+        <b>尚未导入开标记录</b>
+        点击“导入 Excel”选择文件，或点击“添加投标人”手工录入
+      </div>
+    </div>
+
+    <div class="b-pager" id="pager" hidden>
+      <div class="b-pager-left">
+        <select class="b-page-size" id="pageSize" aria-label="每页条数">
+          <option value="20">20条/页</option>
+          <option value="30" selected>30条/页</option>
+          <option value="50">50条/页</option>
+          <option value="100">100条/页</option>
+          <option value="200">200条/页</option>
+          <option value="500">500条/页</option>
+        </select>
+        <span class="b-page-info" id="pageInfo"></span>
+      </div>
+      <div class="b-pager-right">
+        <button class="b-page-btn" type="button" id="pagePrev" aria-label="上一页">‹</button>
+        <div class="b-page-nums" id="pageNums"></div>
+        <button class="b-page-btn" type="button" id="pageNext" aria-label="下一页">›</button>
+        <span class="b-page-jump">前往 <input type="number" id="pageJump" min="1" value="1" aria-label="跳转页码"> 页</span>
+      </div>
+    </div>
+
+    <div class="b-entry-foot">
+      <span>导入时自动识别表头，分标/分包为空时沿用上一行（兼容合并单元格）</span>
+      <button class="b-link" type="button" id="downloadTemplate">下载导入模板</button>
+    </div>
+  </section>
+
+  <!-- 关注厂家 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">🔍</div>
+      <div>
+        <h2>关注厂家查询</h2>
+        <p>输入厂家名称（支持只输入部分文字），页面中这些厂家会高亮，导出的表格里带底色</p>
+      </div>
+      <div class="b-head-actions">
+        <label class="b-check"><input type="checkbox" id="onlyWatch"> 只看关注厂家</label>
+        <button class="b-btn sm" type="button" id="clearWatch">清空关注</button>
+      </div>
+    </div>
+    <div class="m-watch">
+      <input type="text" id="watchInput" list="bidderList" autocomplete="off" placeholder="输入厂家名称后回车，如：江苏江扬">
+      <datalist id="bidderList"></datalist>
+      <button class="b-btn" type="button" id="addWatch">添加关注</button>
+      <div class="m-chips" id="watchChips"><span class="m-empty-note">还没有关注厂家</span></div>
+    </div>
+  </section>
+
+  <!-- 结果 -->
+  <section class="b-card" id="resultsCard" hidden>
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">▦</div>
+      <div>
+        <h2>计算结果</h2>
+        <p id="resultSub">按标包独立计算基准价与价格得分</p>
+      </div>
+      <div class="b-head-actions">
+        <button class="b-btn sm" type="button" id="expandAll">全部展开</button>
+        <button class="b-btn sm" type="button" id="collapseAll">全部收起</button>
+        <button class="b-btn primary" type="button" id="exportAll">导出全部 Excel</button>
+      </div>
+    </div>
+
+    <div class="b-stale" id="staleBanner" hidden>数据或参数已变更，请重新计算后再导出。</div>
+
+    <div class="b-overview" id="overview"></div>
+    <div class="b-current" id="currentParams"></div>
+
+    <div class="b-filters">
+      <label>分标名称
+        <select id="filterSection"><option value="">全部分标</option></select>
+      </label>
+      <label>分包名称
+        <select id="filterPackage"><option value="">全部分包</option></select>
+      </label>
+      <label>投标人
+        <input type="search" id="filterBidder" placeholder="输入投标人名称筛选" autocomplete="off">
+      </label>
+      <button class="b-btn sm" type="button" id="clearFilters">清除筛选</button>
+      <span class="b-filter-summary" id="filterSummary"></span>
+    </div>
+
+    <div class="b-pkg-list" id="pkgList"></div>
+  </section>
+</main>
+
+<footer class="b-footer">
+  <span><i></i>本地离线运行</span>
+  <span><i></i>数据不上传</span>
+  <span><i></i>支持 6 种评标办法</span>
+  <span class="right">国网投标价格分析系统 · 批量开标分析 v1.42</span>
+</footer>
+
+<!-- 计算规则 -->
+<dialog id="rulesDialog" class="b-dialog">
+  <div class="b-dialog-head">
+    <h2 id="rulesTitle">计算规则</h2>
+    <button class="b-dialog-close" type="button" id="closeRules" aria-label="关闭">×</button>
+  </div>
+  <div class="b-dialog-body">
+
+    <!-- 区间平均价浮动法（金额） -->
+    <div id="rulesAmount" hidden>
+      <span class="b-unit-badge">报价单位：万元</span>
+
+      <div class="b-rule-section">
+        <h3>一、确定有效投标人（仅用于计算基准价）</h3>
+        <p>初评合格投标人按人数分档，先去掉规定数量的最高价和最低价，再以剩余投标人评标价的算术平均值 A1 确定有效区间
+          [A1×(1+W1), A1×(1+W2)]（不含本数）。</p>
+        <table class="b-rule-table">
+          <thead>
+            <tr><th>初评合格投标人数</th><th>去掉最高价</th><th>去掉最低价</th><th>说明</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>5 名以内（含 5 名）</td><td>0 家</td><td>0 家</td><td>不去极值，全部投标人参与</td></tr>
+            <tr><td>5～10 名（含 10 名）</td><td>1 家</td><td>1 家</td><td></td></tr>
+            <tr><td>10～20 名（含 20 名）</td><td>2 家</td><td>1 家</td><td></td></tr>
+            <tr><td>20～30 名（含 30 名）</td><td>3 家</td><td>2 家</td><td></td></tr>
+            <tr><td>30 名以上（不含 30 名）</td><td>4 家</td><td>3 家</td><td></td></tr>
+          </tbody>
+        </table>
+        <p>评标价落在上述区间内的投标人为有效投标人；区间内有效投标人数为 0 时，剩余的全部投标人为有效投标人。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>二、计算基准价</h3>
+        <p>（1）A2 = 有效投标人评标价的算术平均值。</p>
+        <p>（2）基准价 B = A2 × (1 − C)。C 为基准价浮动系数，由监察人在开标现场随机抽取并公布。</p>
+        <p>系统中可在参数区「基准价公式」选择 A2 × (1−C) 或 A2 × (1+C)；按本规则核对时请选择 A2 × (1−C)，C 填抽取到的正数（如 2 表示下浮 2%）。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>三、计算价格部分得分（百分制）</h3>
+        <div class="b-rule-formula">
+          价格部分得分 = 100 − 100 × n × |投标人的评标总价 − 基准价| / 基准价<br>
+          当评标总价 ≥ 基准价，n = n1；当评标总价 &lt; 基准价，n = n2。
+        </div>
+        <p>计算结果小于 0 时按 0 分计；价格部分得分四舍五入保留两位小数。</p>
+        <p>实际价格得分 = 价格部分得分（两位小数）× 价格评分权重 / 100。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>当前参数</h3>
+        <div class="b-rule-chips" id="ruleParamsAmount"></div>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>系统附加规则</h3>
+        <ul>
+          <li>超过最高投标价的报价按废标处理（未填最高投标价则不限制），不参与人数统计、去极值及 A1/A2/基准价计算，价格分记 0。</li>
+          <li>异常报价：报价比其余投标人均价高或低 1000 倍以上时按废标处理，同样不参与人数与均值计算。</li>
+          <li>排名按最终得分降序，废标排最后；同分时按价格部分得分降序，仍相同则报价低者优先。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 区间平均价浮动法（折扣率） -->
+    <div id="rulesRate" hidden>
+      <span class="b-unit-badge">报价单位：折扣率（%）</span>
+
+      <div class="b-rule-section">
+        <h3>一、确定有效投标人（仅用于计算基准价）</h3>
+        <p>设 M 为参与计算的投标人数（已剔除超最高折扣率和异常报价的投标人）。按 M 的大小分档，先去掉规定数量的最高、最低报价，再以剩余报价的算术平均值确定有效区间 [A×(1+W1), A×(1+W2)]（不含本数）。</p>
+        <table class="b-rule-table">
+          <thead>
+            <tr><th>投标人数 M</th><th>去掉最高价</th><th>去掉最低价</th><th>区间内有效人数 N</th><th>基准价</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>M ≤ 5</td><td>0 家</td><td>0 家</td><td>N1</td><td>N1=0: A1×(1−C)；N1&gt;0: A2×(1−C)</td></tr>
+            <tr><td>5 &lt; M ≤ 10</td><td>1 家</td><td>1 家</td><td>N2</td><td>N2=0: A3×(1−C)；N2&gt;0: A4×(1−C)</td></tr>
+            <tr><td>10 &lt; M ≤ 20</td><td>2 家</td><td>1 家</td><td>N3</td><td>N3=0: A5×(1−C)；N3&gt;0: A6×(1−C)</td></tr>
+            <tr><td>20 &lt; M ≤ 30</td><td>3 家</td><td>2 家</td><td>N4</td><td>N4=0: A7×(1−C)；N4&gt;0: A8×(1−C)</td></tr>
+            <tr><td>M &gt; 30</td><td>4 家</td><td>3 家</td><td>N5</td><td>N5=0: A9×(1−C)；N5&gt;0: A10×(1−C)</td></tr>
+          </tbody>
+        </table>
+        <p>A1 为 M 个投标人折扣率的算术平均值；A3、A5、A7、A9 分别为去掉极值后剩余 M−2、M−3、M−5、M−7 个投标人折扣率的算术平均值。</p>
+        <p>A2、A4、A6、A8、A10 分别为区间内 N1～N5 个投标人折扣率的算术平均值。区间内有效人数为 0 时，以去极值后的剩余全部投标人（A1/A3/A5/A7/A9）计算基准价。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>二、计算价格部分得分（百分制）</h3>
+        <div class="b-rule-formula">
+          价格部分得分 = 100 − 100 × n × |投标人的评标价 − 基准价| / 基准价，结果四舍五入保留两位小数。<br>
+          投标人评标价 ≥ 基准价时，n = n1；评标价 &lt; 基准价时，n = n2。<br>
+          计算结果小于 0 时按 0 分计；实际价格得分 = 价格部分得分 × 价格评分权重 / 100。
+        </div>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>三、基准价浮动系数 C 的抽取</h3>
+        <ul>
+          <li>由招标人在开标现场、监督下随机抽取，并通过互联网直播，抽取结果在招标人招投标交易平台信息系统公示。</li>
+          <li>采用乒乓球摇号方式产生，按标抽取，随机数取值范围 [0.5%, 1%]，级差 0.25%。</li>
+          <li>系统按「公式 1−C」下浮计算（默认）；C 填抽取到的正数，如 0.75 表示下浮 0.75%。</li>
+        </ul>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>当前参数</h3>
+        <div class="b-rule-chips" id="ruleParamsRate"></div>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>系统附加规则</h3>
+        <ul>
+          <li>超过最高折扣率的报价按废标处理（默认 100%，相当于不限制），不参与人数统计、去极值及基准价计算，价格分记 0。</li>
+          <li>异常报价：折扣率比其余投标人均价高或低 100 倍以上时按废标处理，同样不参与人数与均值计算。</li>
+          <li>排名按最终得分降序，废标排最后；同分时按价格部分得分降序。</li>
+          <li>核对提示：价格部分得分按百分制四舍五入保留两位后，再乘价格评分权重得到最终得分（与页面显示一致）。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 区间平均下浮双边曲线算法（金额 / 折扣率） -->
+    <div id="rulesCurve" hidden>
+      <span class="b-unit-badge" id="curveUnitBadge">报价单位：万元</span>
+
+      <div class="b-rule-section">
+        <h3>一、计算 A1 与有效区间</h3>
+        <p>A1 = 全部有效报价（已剔除废标）的算术平均值，<b>不按人数分档去极值</b>。</p>
+        <p>有效区间为 [F1×A1, F2×A1]，F1、F2 为比例系数，默认 F1 = 0.85、F2 = 1.15，即 [0.85A1, 1.15A1]；系统按<b>不含本数</b>取区间。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>二、计算基准价</h3>
+        <p>A2 = 区间内有效报价的算术平均值。</p>
+        <p>基准价 B = A2 × (1 − a)，a 为下浮比例，默认 2%。</p>
+        <p>若全部有效报价均落在区间之外（区间内无报价），则 A2 退化为 A1，基准价 B = A1 × (1 − a)。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>三、计算价格部分得分（百分制）</h3>
+        <div class="b-rule-formula">
+          评标总价 P ≥ 基准价 B：价格部分得分 = (B / P)<sup>n</sup> × 100<br>
+          评标总价 P &lt; 基准价 B：价格部分得分 = (P / B)<sup>m</sup> × 100
+        </div>
+        <p>价格部分得分四舍五入保留两位小数。</p>
+        <p>实际价格得分 = 价格部分得分（两位小数）× 价格评分权重 / 100。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>当前参数</h3>
+        <div class="b-rule-chips" id="ruleParamsCurve"></div>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>系统附加规则</h3>
+        <ul>
+          <li>超过最高投标价的报价按废标处理（未填最高投标价则不限制），不参与 A1/A2/基准价计算，价格分记 0。</li>
+          <li>异常报价：报价比其余投标人均价高或低 1000 倍以上时按废标处理，同样不参与均值计算。</li>
+          <li id="curveRateNote" hidden>折扣率法：超过最高折扣率的按废标处理（默认 100%，相当于不限制），异常报价按 100 倍判断。</li>
+          <li>排名按最终得分降序，废标排最后；同分时按价格部分得分降序。</li>
+          <li>核对提示：价格部分得分按百分制四舍五入保留两位后，再乘价格评分权重得到最终得分（与页面显示一致）。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 区间复合平均价浮动法 -->
+    <div id="rulesComposite" hidden>
+      <span class="b-unit-badge">报价单位：万元</span>
+
+      <div class="b-rule-section">
+        <h3>一、按投标人数确定算术平均值</h3>
+        <p>设 M 为进入详评的投标人数（已剔除超最高投标价及异常报价的投标人）。M ≤ 5 时取全部投标人评标价的算术平均值 A1；
+          M &gt; 5 时先取全部投标人评标价的算术平均值 A2，再判断 M 个评标价是否均在区间 1 之外。</p>
+        <table class="b-rule-table">
+          <thead>
+            <tr><th>情况</th><th>算术平均值</th><th>基准价</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>M ≤ 5</td><td>A1 = 全部投标人评标价算术平均值</td><td>A1 × (1 + c)</td></tr>
+            <tr><td>M &gt; 5，全部报价均在区间 1 外（含区间临界值）</td><td>A3 = 全部投标人评标价算术平均值（与 A2 相同）</td><td>A3 × (1 + c)</td></tr>
+            <tr><td>M &gt; 5，存在报价在区间 1 内</td><td>A4 = 区间 1 内 N 个投标人（N ≤ M）评标价算术平均值</td><td>A4 × (1 + c)</td></tr>
+          </tbody>
+        </table>
+        <p>区间 1 = [A2×(1+a), A2×(1+b)]，默认 a = −15%、b = +10%，即 [0.85A2, 1.10A2]。</p>
+        <p>系统按<b>不含本数</b>取区间，即恰好等于 A2×(1+a) 或 A2×(1+b) 的报价视为区间外，与「含区间临界值算在范围外」一致。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>二、计算价格部分得分（百分制）</h3>
+        <div class="b-rule-formula">
+          价格部分得分 = 100 − 100 × n × |投标人的评标总价 − 基准价| / 基准价<br>
+          投标人的评标总价 ≥ 基准价时，n = n1；评标总价 &lt; 基准价时，n = n2。
+        </div>
+        <p>计算结果小于 0 时按 0 分计；价格部分得分四舍五入保留两位小数。</p>
+        <p>实际价格得分 = 价格部分得分（两位小数）× 价格评分权重 / 100。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>当前参数</h3>
+        <div class="b-rule-chips" id="ruleParamsComposite"></div>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>系统附加规则</h3>
+        <ul>
+          <li>超过最高投标价的报价按废标处理（未填最高投标价则不限制），不参与人数统计及 A1/A2/A3/A4/基准价计算，价格分记 0。</li>
+          <li>异常报价：报价比其余投标人均价高或低 1000 倍以上时按废标处理，同样不参与人数与均值计算。</li>
+          <li>C 为基准价浮动系数，由招标人在开标现场随机抽取；系统中可选「公式 1+C」或「公式 1−C」，按招标文件核对时选择对应方向，C 填抽取到的正数。</li>
+          <li>排名按最终得分降序，废标排最后；同分时按价格部分得分降序。</li>
+          <li>核对提示：价格部分得分按百分制四舍五入保留两位后，再乘价格评分权重得到最终得分（与页面显示一致）。</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- 内蒙古电力经济标 -->
+    <div id="rulesMongolia" hidden>
+      <span class="b-unit-badge">报价单位：元（保留 2 位小数）</span>
+
+      <div class="b-rule-section">
+        <h3>一、计算评标基准价</h3>
+        <p>X1 = 全部有效投标报价（已剔除废标）的算术平均值。</p>
+        <p>取落在 X1 的 [−15%, +5%] 区间内（<b>含本数</b>）的有效投标报价，计算二次平均值 X2；该区间内有效投标报价为 0 家时，X2 = X1。</p>
+        <p>评标基准价 B = X2 × (1 + 浮动系数)。浮动系数在 −3%～+2% 之间按 0.5% 一档、除 0 档外共 10 档，由招标人在开标现场随机抽取；计算前请在参数区选择抽到的档位。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>二、计算经济标得分</h3>
+        <div class="b-rule-formula">
+          投标报价 P ≥ 评标基准价 B：经济标得分 = 价格权值 − (P − B) / B × 100 × N1<br>
+          投标报价 P &lt; 评标基准价 B：经济标得分 = 价格权值 − (B − P) / B × 100 × N2
+        </div>
+        <p>N1 = 0.6（报价每高于基准价 1% 扣 0.6 分），N2 = 0.5（报价每低于基准价 1% 扣 0.5 分）；价格权值默认 50 分，即本项满分。</p>
+        <p>计算报价与基准价的偏差时<b>保留四位小数</b>（如 0.0515，即 5.15%），再代入公式扣分。</p>
+        <p>经济标得分最多扣至 0 分，结果小于 0 时按 0 分计。</p>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>当前参数</h3>
+        <div class="b-rule-chips" id="ruleParamsMongolia"></div>
+      </div>
+
+      <div class="b-rule-section">
+        <h3>系统附加规则</h3>
+        <ul>
+          <li>报价超过最高投标价的按废标处理（未填最高投标价则不限制），不参与 X1/X2/基准价计算，得分记 0。</li>
+          <li>异常报价：报价比其余投标人均价高或低 1000 倍以上时按废标处理，同样不参与均值计算。</li>
+          <li><b>价格权值即本项满分，系统不再乘「权重/100」</b>，因此结果表不显示「价格分（百分制）」列。</li>
+          <li>排名按最终得分降序，废标排最后。</li>
+        </ul>
+      </div>
+    </div>
+
+  </div>
+  <div class="b-dialog-foot">
+    <button class="b-btn primary" type="button" id="rulesOk">我知道了</button>
+  </div>
+</dialog>
+
+<div class="b-toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="xlsx-lite.js"></script>
+<script src="batch-engine.js"></script>
+<script src="batch.js"></script>
+</body>
+</html>

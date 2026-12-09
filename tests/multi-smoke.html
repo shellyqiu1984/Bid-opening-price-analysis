@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>MULTI:INIT</title>
+<style>
+  body { font: 13px/1.6 Consolas, "Microsoft YaHei", monospace; margin: 0; }
+  #wrap { display: flex; }
+  iframe { width: 1180px; height: 900px; border: 1px solid #ccc; }
+  #out { padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="../sgcc-bid-analyzer/multi.html"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  var lines = [], pass = 0, fail = 0;
+  function ok(cond, name, extra) {
+    if (cond) { pass++; lines.push('PASS  ' + name); }
+    else { fail++; lines.push('FAIL  ' + name + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function log(s) { lines.push('      ' + s); }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    var limit = ms || 8000, step = 100;
+    for (var t = 0; t < limit; t += step) { if (fn()) return true; await sleep(step); }
+    return false;
+  }
+
+  var frame = document.getElementById('app');
+  await new Promise(function (res) {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') { setTimeout(res, 500); return; }
+    frame.addEventListener('load', function () { setTimeout(res, 500); });
+  });
+
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(node) { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(node, type) { node.dispatchEvent(new w.Event(type, { bubbles: true })); }
+  function setVal(node, v) { node.value = String(v); fire(node, 'input'); fire(node, 'change'); }
+
+  var downloads = [];
+  var blobs = [];
+  w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+  w.URL.revokeObjectURL = function () { };
+  w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+  w.confirm = function () { return true; };
+  // 清掉上一次运行留下的参数方案，保证测试可重复
+  try { w.localStorage.clear(); } catch (e) { }
+
+  try {
+    mark('init');
+    ok(!!$('recordsTable'), '多分标页面初始化完成');
+    ok($('recordsCard').hidden === true, '初始状态无分标清单');
+
+    /* ---------- 构造一个两分标、三包的工作簿 ---------- */
+    var X = w.XLSXLite;
+    var head = ['分标名称', '分标编号', '分包名称', '投标人名称', '投标价格'];
+    var sheetA = [
+      head,
+      ['分标A', 'A-01', '包1', '甲', 100], ['分标A', 'A-01', '包1', '乙', 101],
+      ['分标A', 'A-01', '包1', '丙', 102], ['分标A', 'A-01', '包1', '丁', 103],
+      ['分标A', 'A-02', '包2', '甲', 200], ['分标A', 'A-02', '包2', '乙', 201],
+      ['分标A', 'A-02', '包2', '丙', 202], ['分标A', 'A-02', '包2', '丁', '不开标']
+    ];
+    var sheetB = [
+      head,
+      ['分标B', 'B-01', '包1', '甲', 100], ['分标B', 'B-01', '包1', '乙', 102],
+      ['分标B', 'B-01', '包1', '丙', 104], ['分标B', 'B-01', '包1', '丁', 106]
+    ];
+    var bytes = X.writeWorkbook([
+      { name: '分标A-表', rows: sheetA },
+      { name: '分标B-表', rows: sheetB }
+    ]);
+
+    var file = new w.File([new Uint8Array(bytes)], '测试开标记录.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    var dt = new w.DataTransfer();
+    dt.items.add(file);
+    var input = $('fileInput');
+    input.files = dt.files;
+    fire(input, 'change');
+
+    var imported = await waitFor(function () { return d.querySelectorAll('#recordsBody tr').length === 2; }, 10000);
+    ok(imported, '导入后解析出 2 个分标', d.querySelectorAll('#recordsBody tr').length);
+    if (!imported) { finish(); return; }
+
+    var rowA = d.querySelector('#recordsBody tr[data-id]');
+    var rows = d.querySelectorAll('#recordsBody tr[data-id]');
+    ok(rows.length === 2, '分标清单 2 行', rows.length);
+    ok(rows[0].textContent.indexOf('分标A') >= 0 && rows[1].textContent.indexOf('分标B') >= 0, '分标名称正确');
+    ok(rows[0].querySelectorAll('td')[3].textContent.trim() === '2', '分标A 解析出 2 个分包', rows[0].querySelectorAll('td')[3].textContent);
+    ok(rows[0].querySelectorAll('td')[4].textContent.trim() === '8', '分标A 共 8 家投标人', rows[0].querySelectorAll('td')[4].textContent);
+    ok(rows[0].querySelectorAll('td')[5].textContent.trim() === '7', '分标A 报价有效 7 家（1 家不开标）', rows[0].querySelectorAll('td')[5].textContent);
+    ok(rows[0].querySelector('select[data-field="method"]').value === 'interval_amount', '新分标默认方法 = 区间平均价浮动法（金额）');
+    ok(rows[0].querySelector('[data-field="category"]').value === '分标A', '物资类别默认取分标名称（无地区后缀时同名）', rows[0].querySelector('[data-field="category"]').value);
+    ok(rows[1].querySelector('[data-field="category"]').value === '分标B', '第二条记录物资类别独立', rows[1].querySelector('[data-field="category"]').value);
+
+    /* ---------- 改分标B 的方法为双边曲线 ---------- */
+    var selB = rows[1].querySelector('select[data-field="method"]');
+    selB.value = 'curve_amount';
+    fire(selB, 'change');
+    await sleep(150);
+    var rowB2 = d.querySelectorAll('#recordsBody tr[data-id]')[1];
+    ok(!!rowB2.querySelector('input[data-field="f1"]'), '切换后出现 F1 输入框');
+    ok(!!rowB2.querySelector('input[data-field="downA"]'), '切换后出现下浮比例 a');
+    ok(rowB2.querySelectorAll('input[data-field="n1"]').length === 0, '曲线法不显示 n1');
+
+    /* ---------- 逐分标设置 C 值 ---------- */
+    var cA = d.querySelector('#recordsBody tr[data-id] input[data-field="cRate"]');
+    setVal(cA, 0.75);
+    var aVal = d.querySelector('#recordsBody tr[data-id] input[data-field="downA"]');
+    setVal(aVal, 2);
+
+    /* ---------- 批量计算 ---------- */
+    click($('calcAll'));
+    var done = await waitFor(function () { return $('resultCard').hidden === false; }, 8000);
+    ok(done, '批量计算完成并显示结果区');
+    if (!done) { finish(); return; }
+
+    var sumRows = d.querySelectorAll('#summaryBody tr').length;
+    ok(sumRows === 2, '汇总表 2 行', sumRows);
+    var sumText = $('summaryBody').textContent;
+    ok(sumText.indexOf('100.738750') >= 0, '分标A 包1 基准价 = 101.5×(1−0.75%) = 100.73875', sumText.slice(0, 120));
+    ok(sumText.indexOf('199.492500') >= 0, '分标A 包2 基准价 = 201×(1−0.75%) = 199.4925');
+    ok(sumText.indexOf('100.940000') >= 0, '分标B 基准价 = 103×(1−2%) = 100.94');
+    ok(sumText.indexOf('双边曲线') >= 0, '分标B 显示双边曲线方法');
+
+    var detailText = $('detailList').textContent;
+    ok(detailText.indexOf('投标 4 家 · 有效 3') >= 0, '包2 一家不开标 → 有效 3/4', '');
+
+    /* ---------- 分包限价 ---------- */
+    var capsBtn = d.querySelector('#recordsBody tr[data-id] [data-caps]');
+    click(capsBtn);
+    await sleep(200);
+    ok($('paramDialog').hasAttribute('open') || $('paramDialog').open, '参数对话框已打开');
+    var capInput = $('pkgCapsList').querySelector('[data-pkgcap="包1"]');
+    ok(!!capInput, '分包限价列表中包含「包1」');
+    if (capInput) setVal(capInput, 101);
+    click($('paramOk'));
+    await sleep(200);
+    ok($('staleBanner').hidden === false, '改参数后提示需重新计算');
+
+    click($('calcAll'));
+    await waitFor(function () { return $('staleBanner').hidden === true; }, 8000);
+    var sumText2 = $('summaryBody').textContent;
+    ok(sumText2.indexOf('99.746250') >= 0, '包1 限价 101 生效 → 基准价 = 100.5×0.9925 = 99.74625', sumText2.slice(0, 120));
+
+    /* ---------- 参数对话框整体字段 ---------- */
+    click(d.querySelector('#recordsBody tr[data-id] [data-edit]'));
+    await sleep(200);
+    ok($('qCap').value !== undefined && $('qCap').value !== '', '对话框带出最高投标价');
+    ok($('qWeight').value === '40', '对话框带出价格权重 40', $('qWeight').value);
+    click($('paramCancel'));
+    await sleep(120);
+
+    /* ---------- 重新导入后恢复已保存的参数方案 ---------- */
+    click($('savePreset'));
+    await sleep(200);
+    click($('clearAll'));
+    await sleep(250);
+    ok(d.querySelectorAll('#recordsBody tr').length === 0, '清空后分标清单为空');
+    var file2 = new w.File([new Uint8Array(bytes)], '测试开标记录.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    var dt2 = new w.DataTransfer();
+    dt2.items.add(file2);
+    input.files = dt2.files;
+    fire(input, 'change');
+    var again = await waitFor(function () { return d.querySelectorAll('#recordsBody tr').length === 2; }, 15000);
+    ok(again, '重新导入成功');
+    click($('calcAll'));
+    await waitFor(function () { return $('resultCard').hidden === false; }, 15000);
+    ok($('summaryBody').textContent.indexOf('99.746250') >= 0,
+      '重新导入后自动恢复「包1 限价 101」', $('summaryBody').textContent.slice(0, 80));
+
+    mark('watch');
+    /* ---------- 关注厂家 ---------- */
+    click(d.getElementById('clearWatch'));
+    await sleep(120);
+    var wi = d.getElementById('watchInput');
+    wi.value = '丁';
+    click(d.getElementById('addWatch'));
+    await sleep(200);
+    ok(d.querySelectorAll('#watchChips .m-chip').length === 1, '关注厂家已添加为标签', d.querySelectorAll('#watchChips .m-chip').length);
+    try { w.localStorage.setItem('__probe', '1'); ok(w.localStorage.getItem('__probe') === '1', '本地存储可用（关注列表可记忆）'); } catch (e) { ok(false, '本地存储不可用'); }
+
+    // 每个分包独立折叠，展开后才渲染完整明细
+    var sub = d.querySelector('#detailList details.m-pkg-sub');
+    ok(!!sub, '每个分包是独立折叠块');
+    click(sub.querySelector('summary'));
+    await sleep(300);
+    var rowsInSub = sub.querySelectorAll('[data-body] tbody tr').length;
+    ok(rowsInSub === 4, '展开分包后显示该包全部 4 家投标人', rowsInSub);
+    ok(sub.querySelectorAll('tr.hl').length > 0, '关注厂家在该包中高亮', sub.querySelectorAll('tr.hl').length);
+    ok(sub.textContent.indexOf('丁') >= 0, '包内能看到未关注的厂家（丁）');
+    ok(sub.querySelectorAll('.b-pkg-metric').length === 4, '分包展开后显示 4 个指标卡（与单表页一致）', sub.querySelectorAll('.b-pkg-metric').length);
+    ok(sub.querySelector('.b-pkg-summary') && sub.querySelector('.b-pkg-summary').textContent.indexOf('初评合格') >= 0, '分包汇总行显示初评合格/去极值/区间');
+    var markBtn = sub.querySelector('[data-mark]');
+    ok(!!markBtn, '明细表有「标记」列');
+    if (markBtn) {
+      click(markBtn);
+      await sleep(120);
+      ok(markBtn.textContent === '已标记', '点击标记后变为已标记', markBtn.textContent);
+      click(markBtn);
+      await sleep(120);
+      ok(markBtn.textContent === '设为中标', '再次点击取消标记', markBtn.textContent);
+    }
+    ok(!!sub.querySelector('tbody tr td .b-tag.ok') || sub.textContent.indexOf('有效投标人') >= 0, '明细表含有效投标人列');
+    ok(w.localStorage.getItem('sgcc-watch/v1') !== null, '关注列表存到统一 key（两页共用）');
+
+    var onlyBox = d.getElementById('onlyWatch');
+    onlyBox.checked = true;
+    fire(onlyBox, 'change');
+    await sleep(300);
+    var sub2 = d.querySelector('#detailList details.m-pkg-sub');
+    ok(!!sub2, '只看关注厂家后仍有分包');
+    if (sub2) {
+      click(sub2.querySelector('summary'));
+      await sleep(300);
+      var onlyRows = sub2.querySelectorAll('[data-body] tbody tr').length;
+      var onlyHl = sub2.querySelectorAll('[data-body] tbody tr.hl').length;
+      ok(onlyRows > 0 && onlyRows === onlyHl, '只看关注厂家后该包只剩关注厂家', onlyRows + '/' + onlyHl);
+    }
+    onlyBox.checked = false;
+    fire(onlyBox, 'change');
+    await sleep(200);
+    mark('export');
+    /* ---------- 导出 ---------- */
+    downloads.length = 0;
+    blobs.length = 0;
+    var md = $('mDate');
+    md.value = '2026-11-24';
+    md.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await sleep(250);
+    click($('exportAll'));
+    await sleep(1600);
+    ok(downloads.length === 2, '按物资类别导出 2 个文件（分标A / 分标B）', downloads.join('|'));
+    ok(downloads.some(function (n) { return n.indexOf('分标A') === 0; }) &&
+       downloads.some(function (n) { return n.indexOf('分标B') === 0; }), '文件名以物资类别开头', downloads.join('|'));
+    ok($('toast').textContent.indexOf('2 个物资类别') >= 0, '导出提示包含类别数量', $('toast').textContent);
+
+    var rawA = new TextDecoder('utf-8').decode(new Uint8Array(await blobs[0].arrayBuffer()));
+    var wbA = await w.XLSXLite.readWorkbook(new Uint8Array(await blobs[0].arrayBuffer()));
+    var sheetNames = wbA.sheets.map(function (s) { return s.name; });
+    ok(sheetNames.slice(0, 2).join(',') === '包汇总,关注厂家', '关注厂家表紧跟在包汇总后面', sheetNames.slice(0, 3).join(','));
+    var sumRows = (wbA.sheets[0] && wbA.sheets[0].rows) || [];
+    var headRow = sumRows.filter(function (r) { return r && r[0] === '序号'; })[0] || [];
+    ok(headRow.indexOf('C值') >= 0, '包汇总含「C值」列', headRow.join('|'));
+    ok(headRow.indexOf('评分方法') < 0 && headRow.indexOf('计算参数') < 0, '包汇总不再含评分方法/计算参数列', headRow.join('|'));
+    ok(sheetNames.indexOf('关注厂家') >= 0, '导出含「关注厂家」工作表', sheetNames.join(','));
+    ok(rawA.indexOf('FFFFF2CC') >= 0, '导出含黄色底纹定义');
+    ok(rawA.indexOf('s="2"') >= 0, '导出中有使用底纹的单元格');
+    var watchSheet = wbA.sheets.filter(function (s) { return s.name === '关注厂家'; })[0];
+    var watchText = (watchSheet && watchSheet.rows || []).map(function (r) { return r.join('|'); }).join('\n');
+    ok(watchText.indexOf('丁') >= 0 && watchText.indexOf('|乙|') < 0, '「关注厂家」表只含关注的厂家（丁），不含未关注的（乙）', watchText.slice(0, 160));
+    ok(watchText.indexOf('开标日期') >= 0 && watchText.indexOf('2026-11-24') >= 0, '「关注厂家」表含开标日期', watchText.slice(0, 120));
+
+    downloads.length = 0;
+    click($('exportMerged'));
+    await sleep(400);
+    ok(downloads.length === 1 && downloads[0].indexOf('多标段计算') === 0, '合并导出为 1 个文件', downloads.join('|'));
+
+    mark('preset');
+    /* ---------- 参数方案保存/载入 ---------- */
+    click($('savePreset'));
+    await sleep(150);
+    ok($('loadPreset').disabled === false, '保存后「载入参数方案」可用');
+  } catch (e) {
+    fail++;
+    lines.push('FAIL  抛出异常: ' + (e && e.stack ? e.stack : e));
+  }
+
+  function finish() {
+    var head = (fail === 0 ? 'MULTI:PASS ' : 'MULTI:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+  finish();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批量导入开标记录（多分标） · 国网投标价格分析系统</title>
+<link rel="stylesheet" href="batch.css">
+<link rel="stylesheet" href="multi.css">
+</head>
+<body class="b-body m-wide">
+
+<header class="b-topbar">
+  <div class="b-topbar-inner">
+    <a class="b-brand" href="batch.html">
+      <span class="b-brand-mark">价</span>
+      <span><b>国网投标价格分析系统</b><small>BID PRICE WORKBENCH</small></span>
+    </a>
+    <nav class="b-nav">
+      <a href="batch.html">单标段计算</a>
+      <a class="active" href="multi.html">多标段计算</a>
+      <a href="win.html">中标结果比对</a>
+      <a href="stat.html">中标结果统计</a>
+    </nav>
+    <span class="b-top-note">本地离线运行 · 数据不上传</span>
+  </div>
+</header>
+
+<main class="b-container">
+
+  <div class="b-page-head">
+    <div class="b-page-icon" aria-hidden="true">▥</div>
+    <div>
+      <h1>批量导入开标记录（多分标）</h1>
+      <p class="b-page-sub">一次导入多个工作簿 / 多个分标，按分标独立设置评分方法与参数后统一计算</p>
+    </div>
+    <div class="b-page-actions">
+      <button class="b-btn primary" type="button" id="pickFiles">选择工作簿（可多选）</button>
+      <input type="file" id="fileInput" accept=".xlsx,.html,.htm,.mhtml,.mht" multiple hidden>
+      <button class="b-btn" type="button" id="clearAll">清空已解析</button>
+    </div>
+  </div>
+
+  <!-- 项目信息 + 全局默认 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">⚙</div>
+      <div>
+        <h2>项目信息与全局默认参数</h2>
+        <p>全局默认只作用于<b>新导入</b>的分标；下表可逐分标修改，互不影响</p>
+      </div>
+    </div>
+
+    <div class="b-params m-params">
+      <label class="b-field">
+        <span>开标日期</span>
+        <input type="date" id="mDate">
+      </label>
+      <label class="b-field wide">
+        <span>项目名称</span>
+        <input type="text" id="mProject" maxlength="120" autocomplete="off" placeholder="本次批量保存统一使用的项目名称">
+      </label>
+      <label class="b-field">
+        <span>备注</span>
+        <input type="text" id="mNote" maxlength="60" autocomplete="off" placeholder="选填">
+      </label>
+      <label class="b-field">
+        <span>默认评分方法</span>
+        <select id="mMethod"></select>
+        <small id="mMethodHint">新导入的分标默认使用该方法</small>
+      </label>
+      <label class="b-field">
+        <span id="mWeightLabel">默认价格权重(%)</span>
+        <input type="number" id="mWeight" step="0.1" inputmode="decimal">
+      </label>
+      <label class="b-field">
+        <span>默认异常报价倍数</span>
+        <input type="number" id="mAbnormal" step="1" inputmode="numeric">
+      </label>
+      <label class="b-field">
+        <span>得分精度</span>
+        <span class="b-check"><input type="checkbox" id="mRound" checked> 保留 2 位小数</span>
+      </label>
+    </div>
+
+    <div class="b-hintline" id="importHint">尚未解析任何工作簿。点击右上角「选择工作簿」导入 .xlsx / .mhtml 网页，每个工作表按其「分标名称」列自动拆分为一条分标记录。</div>
+  </section>
+
+  <!-- 分标列表 -->
+  <section class="b-card" id="recordsCard" hidden>
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">▤</div>
+      <div>
+        <h2>分标清单</h2>
+        <p id="recordsSub">按分标独立设置评分方法与参数</p>
+      </div>
+      <div class="b-head-actions">
+        <button class="b-btn sm" type="button" id="applyAll">把默认参数应用到全部分标</button>
+        <button class="b-btn sm" type="button" id="savePreset">保存参数方案</button>
+        <button class="b-btn sm" type="button" id="loadPreset" disabled>载入参数方案</button>
+      </div>
+    </div>
+
+    <div class="m-table-wrap">
+      <table class="m-table" id="recordsTable">
+        <thead>
+          <tr>
+            <th class="m-sec">分标名称</th>
+            <th class="m-cat">物资类别</th>
+            <th>来源</th>
+            <th class="num">包数</th>
+            <th class="num">投标人</th>
+            <th class="num">报价有效</th>
+            <th>评分方法</th>
+            <th class="num" data-col="lower">下限</th>
+            <th class="num" data-col="upper">上限</th>
+            <th class="num" data-col="float">C(%)</th>
+            <th data-col="formula">公式</th>
+            <th class="num" data-col="n1">n1</th>
+            <th class="num" data-col="n2">n2</th>
+            <th class="num">限价</th>
+            <th>分包限价</th>
+            <th>状态</th>
+            <th class="m-op">操作</th>
+          </tr>
+        </thead>
+        <tbody id="recordsBody"></tbody>
+      </table>
+    </div>
+
+    <div class="m-actions">
+      <span class="m-sum" id="recordsSum"></span>
+      <button class="b-btn primary calc" type="button" id="calcAll">批量计算</button>
+      <button class="b-btn primary" type="button" id="exportAll" disabled>按物资类别导出</button>
+      <button class="b-btn" type="button" id="exportMerged" disabled>合并导出</button>
+    </div>
+  </section>
+
+  <!-- 关注厂家 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">🔍</div>
+      <div>
+        <h2>关注厂家查询</h2>
+        <p>输入厂家名称（支持只输入部分文字），页面里这些厂家会高亮，导出的表格中带底色</p>
+      </div>
+      <div class="b-head-actions">
+        <label class="b-check"><input type="checkbox" id="onlyWatch"> 只看关注厂家</label>
+        <button class="b-btn sm" type="button" id="clearWatch">清空关注</button>
+      </div>
+    </div>
+    <div class="m-watch">
+      <input type="text" id="watchInput" list="bidderList" autocomplete="off" placeholder="输入厂家名称后回车，如：江苏江扬">
+      <datalist id="bidderList"></datalist>
+      <button class="b-btn" type="button" id="addWatch">添加关注</button>
+      <div class="m-chips" id="watchChips"><span class="m-empty-note">还没有关注厂家</span></div>
+    </div>
+  </section>
+
+  <!-- 结果 -->
+  <section class="b-card" id="resultCard" hidden>
+    <div class="b-card-head">
+      <div class="b-card-icon" aria-hidden="true">▦</div>
+      <div>
+        <h2>批量计算结果</h2>
+        <p id="resultSub">按分标与分包独立计算</p>
+      </div>
+      <div class="b-head-actions">
+        <button class="b-btn sm" type="button" id="expandAll">全部展开</button>
+        <button class="b-btn sm" type="button" id="collapseAll">全部收起</button>
+      </div>
+    </div>
+    <div class="b-stale" id="staleBanner" hidden>参数或数据已变更，请重新计算后再导出。</div>
+    <div class="m-summary-wrap">
+      <table class="m-table m-summary" id="summaryTable">
+        <thead>
+          <tr>
+            <th>分标名称</th>
+            <th>评分方法</th>
+            <th class="num">包数</th>
+            <th class="num">投标人</th>
+            <th class="num">有效</th>
+            <th class="num">基准价区间</th>
+            <th>各包第一名</th>
+          </tr>
+        </thead>
+        <tbody id="summaryBody"></tbody>
+      </table>
+    </div>
+    <div id="detailList"></div>
+  </section>
+
+  <footer class="b-footer">
+    <span><i></i>本地离线运行</span>
+    <span><i></i>数据不上传</span>
+    <span><i></i>支持多工作簿 / 多分标 / 6 种评标办法</span>
+    <span class="right">国网投标价格分析系统 · 多标段计算 v1.42</span>
+  </footer>
+</main>
+
+<!-- 分标参数 -->
+<dialog id="paramDialog" class="b-dialog m-dialog">
+  <div class="b-dialog-head">
+    <h2 id="paramTitle">分标参数</h2>
+    <button class="b-dialog-close" type="button" id="paramClose" aria-label="关闭">×</button>
+  </div>
+  <div class="b-dialog-body">
+    <div class="b-params" id="paramGrid">
+      <label class="b-field wide">
+        <span>分标名称</span>
+        <input type="text" id="qSection" maxlength="120">
+      </label>
+      <label class="b-field">
+        <span>评分方法</span>
+        <select id="qMethod"></select>
+      </label>
+      <label class="b-field">
+        <span id="qLowerLabel">区间下限(%)</span>
+        <input type="number" id="qLower" step="0.1" inputmode="decimal">
+        <small id="qLowerHint"></small>
+      </label>
+      <label class="b-field">
+        <span id="qUpperLabel">区间上限(%)</span>
+        <input type="number" id="qUpper" step="0.1" inputmode="decimal">
+        <small id="qUpperHint"></small>
+      </label>
+      <label class="b-field" data-q="curve">
+        <span>曲线指数 n（≥基准价）</span>
+        <input type="number" id="qPowN" step="0.01" inputmode="decimal">
+      </label>
+      <label class="b-field" data-q="curve">
+        <span>曲线指数 m（&lt;基准价）</span>
+        <input type="number" id="qPowM" step="0.01" inputmode="decimal">
+      </label>
+      <label class="b-field">
+        <span id="qFloatLabel">基准价浮动系数 C(%)</span>
+        <input type="number" id="qFloat" step="0.01" inputmode="decimal">
+        <small id="qFloatHint"></small>
+      </label>
+      <label class="b-field" data-q="dir">
+        <span>基准价公式</span>
+        <select id="qDir">
+          <option value="minus">A × (1 − C)（下浮）</option>
+          <option value="plus">A × (1 + C)（上浮）</option>
+        </select>
+      </label>
+      <label class="b-field">
+        <span id="qN1Label">n1（每高 1% 扣分）</span>
+        <input type="number" id="qN1" step="0.01" inputmode="decimal">
+      </label>
+      <label class="b-field">
+        <span id="qN2Label">n2（每低 1% 扣分）</span>
+        <input type="number" id="qN2" step="0.01" inputmode="decimal">
+      </label>
+      <label class="b-field">
+        <span id="qCapLabel">最高投标价（空/0 不限制）</span>
+        <input type="number" id="qCap" step="0.01" inputmode="decimal">
+      </label>
+      <label class="b-field">
+        <span id="qWeightLabel">价格权重(%)</span>
+        <input type="number" id="qWeight" step="0.1" inputmode="decimal">
+      </label>
+      <label class="b-field">
+        <span>异常报价倍数</span>
+        <input type="number" id="qAbnormal" step="1" inputmode="numeric">
+      </label>
+    </div>
+
+    <div class="m-pkgcaps">
+      <div class="m-pkgcaps-head">
+        <b>分包限价</b>
+        <span>按分包单独设置最高投标价；留空则用上面的最高投标价</span>
+      </div>
+      <div class="m-pkgcaps-list" id="pkgCapsList"></div>
+    </div>
+  </div>
+  <div class="b-dialog-foot">
+    <button class="b-btn" type="button" id="paramCancel">取消</button>
+    <button class="b-btn primary" type="button" id="paramOk">确定</button>
+  </div>
+</dialog>
+
+<div class="b-toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="xlsx-lite.js"></script>
+<script src="batch-engine.js"></script>
+<script src="multi.js"></script>
+</body>
+</html>

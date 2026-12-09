@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>UI:INIT</title>
+<style>
+  body { font: 13px/1.6 Consolas, "Microsoft YaHei", monospace; margin: 0; }
+  #wrap { display: flex; }
+  iframe { width: 1180px; height: 860px; border: 1px solid #ccc; }
+  #out { padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="../sgcc-bid-analyzer/batch.html"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  var lines = [], pass = 0, fail = 0;
+  function ok(cond, name, extra) {
+    if (cond) { pass++; lines.push('PASS  ' + name); }
+    else { fail++; lines.push('FAIL  ' + name + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function log(s) { lines.push('      ' + s); }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  var frame = document.getElementById('app');
+  await new Promise(function (res) {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') { setTimeout(res, 500); return; }
+    frame.addEventListener('load', function () { setTimeout(res, 500); });
+  });
+
+  var w = frame.contentWindow, d = frame.contentDocument;
+
+  // 拦掉真实下载（无头模式下下载会让浏览器不退出），只记录文件名
+  var downloads = [];
+  var blobs = [];
+  w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+  w.URL.revokeObjectURL = function () { };
+  w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+  function $(id) { return d.getElementById(id); }
+  function click(node) { node.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(node, type) { node.dispatchEvent(new w.Event(type, { bubbles: true })); }
+  function setVal(input, v) {
+    input.value = String(v);
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    input.dispatchEvent(new w.Event('change', { bubbles: true }));
+  }
+  function methodCard(key) { return d.querySelector('.b-method[data-method="' + key + '"]'); }
+  function pkgText() { return $( 'pkgList' ).textContent; }
+
+  function addRows(list) {
+    list.forEach(function (pair) {
+      click($('addRowBtn'));
+      var trs = d.querySelectorAll('#entryBody tr');
+      var tr = trs[trs.length - 1];
+      setVal(tr.querySelector('[data-field="bidder"]'), pair[0]);
+      setVal(tr.querySelector('[data-field="price"]'), pair[1]);
+    });
+  }
+
+  async function switchTo(key) {
+    click(methodCard(key));
+    await sleep(120);
+  }
+
+  async function calc() {
+    click($('calcBtn'));
+    for (var i = 0; i < 40; i++) {
+      await sleep(50);
+      if (!$( 'resultsCard' ).hidden && !$('calcBtn').disabled) break;
+    }
+    await sleep(120);
+  }
+
+  try {
+    ok(!!$( 'paramGrid' ), '页面初始化完成，参数区存在');
+    ok(d.querySelectorAll('.b-method').length === 6, '方法卡片 6 个', d.querySelectorAll('.b-method').length);
+    var soon = d.querySelectorAll('.b-soon').length;
+    ok(soon === 0, '不再有“未配置”标记', soon);
+    var disabled = d.querySelectorAll('.b-method.disabled').length;
+    ok(disabled === 0, '方法卡片均可用', disabled);
+
+    /* 1. 区间平均价浮动法（金额） */
+    lines.push('--- 区间平均价浮动法（金额） ---');
+    await switchTo('interval_amount');
+    ok($('w1Label').textContent.indexOf('区间下限系数 W1') === 0, 'W1 标签正确', $('w1Label').textContent);
+    var vis = d.querySelector('#paramGrid [data-p="f1"]');
+    ok(vis.hidden, '曲线参数 F1 在本方法下隐藏');
+    addRows([['甲公司', 100], ['乙公司', 101], ['丙公司', 102], ['丁公司', 103], ['戊公司', 104], ['己公司', 105], ['庚公司', 106], ['辛公司', 107]]);
+    await calc();
+    ok(!$('resultsCard').hidden, '结果区已显示');
+    var t1 = pkgText();
+    ok(t1.indexOf('102.723750') >= 0, '页面基准价 = 102.723750', (t1.match(/基准价[\s\S]{0,30}/) || [''])[0]);
+    ok(t1.indexOf('102.72') >= 0 || t1.indexOf('102.72') >= 0, '结果表已渲染');
+    ok($('overview').textContent.indexOf('区间平均价浮动法（金额）') >= 0, '概览显示方法名');
+
+    /* 2. 区间平均价浮动法（折扣率） */
+    lines.push('--- 区间平均价浮动法（折扣率） ---');
+    await switchTo('interval_rate');
+    ok($('priceHeader').textContent === '折扣率(%)', '录入列切换为折扣率(%)', $('priceHeader').textContent);
+    addRows([['A公司', 90], ['B公司', 91], ['C公司', 92], ['D公司', 93], ['E公司', 94], ['F公司', 95]]);
+    await calc();
+    var t2 = pkgText();
+    ok(t2.indexOf('92.500000') >= 0, '页面基准价 = 92.500000', (t2.match(/基准价[\s\S]{0,30}/) || [''])[0]);
+
+    /* 3. 双边曲线（金额） */
+    lines.push('--- 双边曲线（金额） ---');
+    await switchTo('curve_amount');
+    ok($('priceHeader').textContent === '投标价格(万元)', '录入列为万元', $('priceHeader').textContent);
+    ok(!d.querySelector('#paramGrid [data-p="f1"]').hidden, 'F1 参数可见');
+    ok(d.querySelector('#paramGrid [data-p="c"]').hidden, 'C 参数隐藏');
+    addRows([['甲', 100], ['乙', 102], ['丙', 104], ['丁', 106], ['戊', 108]]);
+    await calc();
+    var t3 = pkgText();
+    ok(t3.indexOf('101.920000') >= 0, '页面基准价 = 101.920000', (t3.match(/基准价[\s\S]{0,30}/) || [''])[0]);
+
+    /* 4. 双边曲线（折扣率） */
+    lines.push('--- 双边曲线（折扣率） ---');
+    await switchTo('curve_rate');
+    ok($('priceHeader').textContent === '折扣率(%)', '录入列为折扣率', $('priceHeader').textContent);
+    addRows([['甲', 90], ['乙', 91], ['丙', 92], ['丁', 93], ['戊', 94]]);
+    await calc();
+    var t4 = pkgText();
+    ok(t4.indexOf('90.160000') >= 0, '页面基准价 = 90.160000', (t4.match(/基准价[\s\S]{0,30}/) || [''])[0]);
+
+    /* 5. 区间复合平均价浮动法 */
+    lines.push('--- 区间复合平均价浮动法 ---');
+    await switchTo('composite');
+    ok($('w1Label').textContent.indexOf('a(%)') > 0, 'W1 标签改为 a(%)', $('w1Label').textContent);
+    addRows([['甲', 100], ['乙', 101], ['丙', 102], ['丁', 103], ['戊', 104], ['己', 105]]);
+    await calc();
+    var t5 = pkgText();
+    ok(t5.indexOf('102.500000') >= 0, '页面基准价 = 102.500000', (t5.match(/基准价[\s\S]{0,30}/) || [''])[0]);
+    ok(t5.indexOf('M &gt; 5') >= 0 || t5.indexOf('M > 5') >= 0, '摘要提示 M > 5');
+
+    /* 6. 内蒙古电力经济标 */
+    lines.push('--- 内蒙古电力经济标 ---');
+    await switchTo('inner_mongolia');
+    ok($('priceHeader').textContent === '投标价格(元)', '录入列为元', $('priceHeader').textContent);
+    ok($('weightLabel').textContent === '价格权值(满分)', '权重标签改为价格权值', $('weightLabel').textContent);
+    ok(!d.querySelector('#paramGrid [data-p="imFloat"]').hidden, '浮动系数档位可见');
+    addRows([['甲', 100], ['乙', 101], ['丙', 102], ['丁', 103], ['戊', 104], ['己', 105]]);
+    await calc();
+    var t6 = pkgText();
+    ok(t6.indexOf('103.012500') >= 0, '页面基准价 = 103.012500', (t6.match(/基准价[\s\S]{0,30}/) || [''])[0]);
+    var head6 = d.querySelector('#pkgList .b-result-table thead').textContent;
+    ok(head6.indexOf('价格分(百分制)') < 0, '内蒙古不显示价格分列', head6);
+    ok(head6.indexOf('经济标得分') >= 0, '表头为经济标得分', head6);
+
+    /* 导出链路 */
+    lines.push('--- 导出 ---');
+    $('toast').textContent = '';
+    click($('exportAll'));
+    await sleep(300);
+    var toastAll = $('toast').textContent;
+    ok(toastAll.indexOf('已导出全部') >= 0, '导出全部 Excel 未报错', toastAll);
+    ok(downloads.length > 0 && /\.xlsx$/.test(downloads[downloads.length - 1]), '导出全部生成 xlsx 文件名', downloads.join('|'));
+
+    var pkgExportBtn = d.querySelector('#pkgList [data-export]');
+    ok(!!pkgExportBtn, '单包导出按钮存在');
+    if (pkgExportBtn) {
+      $('toast').textContent = '';
+      click(pkgExportBtn);
+      await sleep(300);
+      var toastOne = $('toast').textContent;
+      ok(toastOne.indexOf('已导出') >= 0, '单包导出未报错', toastOne);
+    }
+
+    $('toast').textContent = '';
+    click($('downloadTemplate'));
+    await sleep(300);
+    var toastTpl = $('toast').textContent;
+    ok(toastTpl.indexOf('模板已下载') >= 0, '导入模板下载未报错', toastTpl);
+
+    /* 规则弹窗 */
+    lines.push('--- 计算规则弹窗 ---');
+    click($('openRules'));
+    await sleep(150);
+    ok($('rulesTitle').textContent.indexOf('内蒙古') >= 0, '弹窗标题随方法切换', $('rulesTitle').textContent);
+    ok(!$('rulesMongolia').hidden, '内蒙古规则块可见');
+    ok($('rulesAmount').hidden && $('rulesCurve').hidden && $('rulesComposite').hidden, '其它规则块已隐藏');
+    click($('rulesOk'));
+    await sleep(80);
+
+    await switchTo('curve_amount');
+    click($('openRules'));
+    await sleep(150);
+    ok(!$('rulesCurve').hidden && $('rulesCurve').textContent.indexOf('双边曲线') < 0, '曲线规则块可见');
+    ok($('curveUnitBadge').textContent.indexOf('万元') >= 0, '曲线单位徽标 = 万元', $('curveUnitBadge').textContent);
+    click($('rulesOk'));
+    await sleep(80);
+
+    /* 数据隔离 */
+    lines.push('--- 方法数据隔离 ---');
+    await switchTo('interval_amount');
+    ok(d.querySelectorAll('#entryBody tr').length === 8, '切回金额法仍有 8 行', d.querySelectorAll('#entryBody tr').length);
+
+    /* ---------- 关注厂家 ---------- */
+    lines.push('--- 关注厂家（单表页） ---');
+    click(d.getElementById('clearWatch'));
+    await sleep(120);
+    d.getElementById('watchInput').value = '甲';
+    click(d.getElementById('addWatch'));
+    await sleep(180);
+    ok(d.querySelectorAll('#watchChips .m-chip').length === 1, '单表页关注厂家已添加为标签', d.querySelectorAll('#watchChips .m-chip').length);
+    ok(d.querySelectorAll('#entryBody tr.hl').length > 0, '录入表中关注厂家行高亮', d.querySelectorAll('#entryBody tr.hl').length);
+
+    await calc();
+    await sleep(250);
+    ok(d.querySelectorAll('#pkgList tbody tr.hl').length > 0, '结果明细中关注厂家行高亮', d.querySelectorAll('#pkgList tbody tr.hl').length);
+
+    var onlyBox = d.getElementById('onlyWatch');
+    onlyBox.checked = true;
+    fire(onlyBox, 'change');
+    await sleep(250);
+    var hlCount = d.querySelectorAll('#pkgList tbody tr.hl').length;
+    var allCount = d.querySelectorAll('#pkgList tbody tr').length;
+    ok(hlCount > 0 && hlCount === allCount, '只看关注厂家后明细只剩关注厂家', hlCount + '/' + allCount);
+    onlyBox.checked = false;
+    fire(onlyBox, 'change');
+    await sleep(200);
+
+    downloads.length = 0;
+    blobs.length = 0;
+    click($('exportAll'));
+    await sleep(600);
+    ok(downloads.length === 1, '单表页导出 1 个文件', downloads.join('|'));
+    var rawOne = new TextDecoder('utf-8').decode(new Uint8Array(await blobs[0].arrayBuffer()));
+    ok(rawOne.indexOf('关注厂家') >= 0, '单表页导出含「关注厂家」工作表');
+    ok(rawOne.indexOf('FFFFF2CC') >= 0, '单表页导出含黄色底纹');
+  } catch (e) {
+    fail++;
+    lines.push('FAIL  抛出异常: ' + (e && e.stack ? e.stack : e));
+  }
+
+  var head = (fail === 0 ? 'UI:PASS ' : 'UI:FAIL ') + pass + '/' + (pass + fail);
+  document.title = head;
+  lines.unshift(head);
+  document.getElementById('out').textContent = lines.join('\n');
+})();
+</script>
+</body>
+</html>

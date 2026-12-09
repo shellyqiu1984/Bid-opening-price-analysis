@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中标结果比对 · 国网投标价格分析系统</title>
+<link rel="stylesheet" href="batch.css">
+<link rel="stylesheet" href="win.css">
+</head>
+<body class="b-wide">
+
+<header class="b-topbar">
+  <div class="b-topbar-inner">
+    <a class="b-brand" href="batch.html">
+      <span class="b-brand-mark">价</span>
+      <span><b>国网投标价格分析系统</b><small>BID PRICE WORKBENCH</small></span>
+    </a>
+    <nav class="b-nav">
+      <a href="batch.html">单标段计算</a>
+      <a href="multi.html">多标段计算</a>
+      <a class="active" href="win.html">中标结果比对</a>
+      <a href="stat.html">中标结果统计</a>
+    </nav>
+    <span class="b-top-note">本地离线运行 · 数据不上传</span>
+  </div>
+</header>
+
+<main class="b-container">
+
+  <!-- ① 中标结果 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon">🏆</div>
+      <div>
+        <h2>中标结果</h2>
+        <p>导入中标候选人公示 PDF（或 .xlsx / .csv），自动识别项目名称、招标编号与每个包的中标厂家</p>
+      </div>
+      <div class="b-card-actions">
+        <button class="b-btn primary" type="button" id="winPick">选择中标结果文件</button>
+        <input type="file" id="winFile" accept=".pdf,.xlsx,.csv,.txt,.mhtml,.htm,.html" hidden>
+        <button class="b-btn" type="button" id="winClear">清空</button>
+      </div>
+    </div>
+    <div class="b-statusline" id="winStatus">尚未导入中标结果</div>
+    <div class="w-meta" id="winMeta" hidden></div>
+  </section>
+
+  <!-- ② 开标分析表 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon">📄</div>
+      <div>
+        <h2>开标分析表</h2>
+        <p>导入「单标段计算 / 多标段计算」导出的 Excel（价格得分表），按物资类别分别比对；可一次选多个文件</p>
+      </div>
+      <div class="b-card-actions">
+        <button class="b-btn primary" type="button" id="anaPick">选择开标分析表</button>
+        <input type="file" id="anaFile" accept=".xlsx" multiple hidden>
+        <button class="b-btn" type="button" id="anaClear">清空</button>
+      </div>
+    </div>
+    <div class="b-statusline" id="anaStatus">尚未导入开标分析表</div>
+    <div class="m-chips" id="anaList"></div>
+  </section>
+
+  <!-- ③ 关注厂家 -->
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon">🔍</div>
+      <div>
+        <h2>关注厂家查询</h2>
+        <p>只比对关注厂家参与过的标包：与中标厂家的报价、排名、基准价差异</p>
+      </div>
+      <div class="b-card-actions">
+        <button class="b-btn primary" type="button" id="runBtn" disabled>开始比对</button>
+        <button class="b-btn" type="button" id="exportBtn" disabled>导出 Excel</button>
+      </div>
+    </div>
+    <div class="w-watchline">
+      <input type="text" id="watchInput" placeholder="输入厂家名（支持部分文字）后回车">
+      <button class="b-btn sm" type="button" id="addWatch">添加</button>
+      <div class="m-chips" id="watchChips"></div>
+    </div>
+    <div class="b-statusline" id="runHint">先导入中标结果与开标分析表</div>
+  </section>
+
+  <!-- ④ 结果 -->
+  <section class="b-card" id="resultCard" hidden>
+    <div class="b-card-head">
+      <div class="b-card-icon">📊</div>
+      <div>
+        <h2>比对结果</h2>
+        <p id="resultSub"></p>
+      </div>
+    </div>
+    <div class="m-metrics" id="winMetrics"></div>
+
+    <h3 class="w-sub">一、关注厂家 vs 中标厂家（按物资类别）</h3>
+    <div id="watchGroups"></div>
+
+    <h3 class="w-sub">二、每包中标比对</h3>
+    <div class="b-tablewrap">
+      <table class="b-result-table">
+        <thead>
+          <tr>
+            <th class="num" style="width:52px">序号</th>
+            <th style="width:150px">物资类别</th>
+            <th>分标名称</th>
+            <th class="num" style="width:70px">包号</th>
+            <th>中标厂家</th>
+            <th class="num" style="width:120px">中标价(万元)</th>
+            <th class="num" style="width:120px">基准价(万元)</th>
+            <th class="num" style="width:86px">偏差率</th>
+            <th class="num" style="width:70px">排名</th>
+            <th>计算第一名</th>
+            <th class="num" style="width:76px">关注</th>
+          </tr>
+        </thead>
+        <tbody id="pkgBody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="b-toast" id="toast"></div>
+</main>
+
+<script src="xlsx-lite.js"></script>
+<script src="batch-engine.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="pdf-table.js"></script>
+<script src="win.js"></script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>STAT:INIT</title>
+<style>body{font:12px monospace;margin:0}#wrap{display:flex}iframe{width:1200px;height:900px;border:1px solid #ccc}#out{padding:8px;white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="about:blank"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    for (var t = 0; t < (ms || 90000); t += 250) { if (fn()) return true; await sleep(250); }
+    return false;
+  }
+  function xhrBuffer(u) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(); x.open('GET', u, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); }; x.send();
+    });
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) { if (c) { pass++; lines.push('PASS  ' + n); } else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); } }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+
+  var frame = document.getElementById('app');
+  frame.src = '../sgcc-bid-analyzer/stat.html';
+  await new Promise(function (res) { frame.addEventListener('load', function () { setTimeout(res, 700); }); });
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+
+  var blobs = [], downloads = [];
+  w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+  w.URL.revokeObjectURL = function () { };
+  w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+
+  try {
+    mark('pdf');
+    var buf = await xhrBuffer('../.fixtures/中标结果样例.pdf');
+    var dt = new w.DataTransfer();
+    dt.items.add(new w.File([new Uint8Array(buf)], '中标.pdf', { type: 'application/pdf' }));
+    var inp = $('statFile'); inp.files = dt.files;
+    inp.dispatchEvent(new w.Event('change', { bubbles: true }));
+
+    var got = await waitFor(function () { return d.querySelectorAll('#statBody2 tr').length > 5; }, 120000);
+    ok(got, 'PDF 解析并统计', d.querySelectorAll('#statBody2 tr').length);
+    if (!got) return finish();
+
+    var metaText = $('statMeta').textContent;
+    ok(metaText.indexOf('SL265F') >= 0, '识别招标编号 SL265F', metaText);
+    ok(metaText.indexOf('西北') >= 0 && metaText.indexOf('联合采购') >= 0, '识别项目名称', metaText);
+
+    var rows = d.querySelectorAll('#statBody2 tr');
+    ok(Number($('mPkg').textContent) === 239, '中标包数合计 239', $('mPkg').textContent);
+    ok(Number($('mBidder').textContent) > 30, '中标厂家数 > 30', $('mBidder').textContent);
+    var first = Array.prototype.map.call(rows[0].children, function (td) { return td.textContent.trim(); });
+    ok(first[1] === '中天科技海缆股份有限公司', '第一名厂家', first[1]);
+    ok(Number(first[2]) === 3, '第一名中标包数 3', first[2]);
+    ok(Math.abs(Number(first[3]) - 7738.739778) < 1e-6, '第一名中标总金额', first[3]);
+    var sumC = Array.prototype.reduce.call(rows, function (a, tr) { return a + Number(tr.children[2].textContent.trim() || 0); }, 0);
+    ok(sumC === 239, '各行包数合计 = 239', sumC);
+    var amountSum = Array.prototype.reduce.call(rows, function (a, tr) { return a + Number(tr.children[3].textContent.trim() || 0); }, 0);
+    ok(Math.abs(amountSum - Number($('mAmount').textContent)) < 0.01, '各行金额合计与指标卡一致', amountSum);
+
+    /* ---------- 4 份不同模板的中标公示 PDF ---------- */
+    mark('pdf4');
+    var others = ['中标_东北.pdf', '中标_华北.pdf', '中标_华中川渝.pdf', '中标_西北.pdf'];
+    for (var oi = 0; oi < others.length; oi++) {
+      var ob = await xhrBuffer('../.fixtures/' + others[oi]);
+      var odt = new w.DataTransfer();
+      odt.items.add(new w.File([new Uint8Array(ob)], others[oi], { type: 'application/pdf' }));
+      var oinp = $('statFile'); oinp.files = odt.files;
+      oinp.dispatchEvent(new w.Event('change', { bubbles: true }));
+      var gotO = await waitFor(function () { return d.querySelectorAll('#statBody2 tr').length > 3; }, 180000);
+      var cnt = d.querySelectorAll('#statBody2 tr').length;
+      ok(gotO && cnt > 8, others[oi] + ' 可识别', cnt);
+    }
+
+    // 恢复成西北样例，便于后面的导出断言
+    var back = await xhrBuffer('../.fixtures/中标结果样例.pdf');
+    var bdt = new w.DataTransfer();
+    bdt.items.add(new w.File([new Uint8Array(back)], '中标结果样例.pdf', { type: 'application/pdf' }));
+    var binp = $('statFile'); binp.files = bdt.files;
+    binp.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await waitFor(function () { return $('statStatus').textContent.indexOf('西北') >= 0; }, 180000);
+
+    mark('export');
+    downloads.length = 0; blobs.length = 0;
+    click($('statExport'));
+    await sleep(900);
+    ok(downloads.length === 1 && downloads[0].indexOf('SL265F_') === 0, '导出文件名以招标编号开头', downloads.join('|'));
+    ok(downloads[0].indexOf('国家电网有限公司2026年西北') >= 0, '导出文件名含项目名称', downloads[0]);
+    if (blobs.length) {
+      var wb = await w.XLSXLite.readWorkbook(new Uint8Array(await blobs[0].arrayBuffer()));
+      ok(wb.sheets.length === 1, '导出 1 张表', wb.sheets.length);
+      var sheetRows = wb.sheets[0].rows;
+      ok(String(sheetRows[0][1]).indexOf('西北') >= 0, '导出含项目名称', sheetRows[0][1]);
+      ok(String(sheetRows[1][1]).indexOf('SL265F') >= 0, '导出含招标编号', sheetRows[1][1]);
+      var head = sheetRows.filter(function (r) { return r[0] === '序号'; })[0] || [];
+      ok(head.indexOf('中标包数') >= 0 && head.indexOf('中标总金额(万元)') >= 0, '导出表头', head.join('|'));
+    }
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'STAT:PASS ' : 'STAT:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>SMOKE:INIT</title>
+<style>body{font:13px/1.6 Consolas,"Microsoft YaHei",monospace;padding:12px} .ok{color:#0a7} .bad{color:#c00;font-weight:700}</style>
+</head>
+<body>
+<pre id="out">loading…</pre>
+<script>
+  // 默认测试 ../sgcc-bid-analyzer；可用 ?dir=../国网投标价格分析软件_批量版_v1.21/sgcc-bid-analyzer 指定其它副本
+  var SRC = new URLSearchParams(location.search).get('dir') || '../sgcc-bid-analyzer';
+  SRC = SRC.replace(/\/+$/, '');
+  document.write('<script src="' + SRC + '/xlsx-lite.js"><\/script>');
+  document.write('<script src="' + SRC + '/batch-engine.js"><\/script>');
+</script>
+<script>
+(async function () {
+  var lines = [], pass = 0, fail = 0;
+  function ok(cond, name, extra) {
+    if (cond) { pass++; lines.push('PASS  ' + name); }
+    else { fail++; lines.push('FAIL  ' + name + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function near(a, b, eps) { return isFinite(a) && Math.abs(a - b) <= (eps || 1e-6); }
+  function P(name, price) { return { bidder: name, price: price, section: 'S', packageName: '包1' }; }
+
+  try {
+    ok(typeof window.BatchEngine === 'object' && window.BatchEngine !== null, 'UMD: BatchEngine 在浏览器全局可用');
+    var XL = window.XLSXLite || window.XlsxLite;
+    ok(typeof XL === 'object' && XL !== null, 'UMD: XLSXLite 在浏览器全局可用');
+
+    var E = window.BatchEngine;
+    if (!E) throw new Error('BatchEngine 未加载');
+
+    /* ---------- 通用 ---------- */
+    lines.push('--- 方法注册 ---');
+    ok(E.METHOD_KEYS.length === 6, '注册 6 种评标办法', E.METHOD_KEYS.join(','));
+    ['interval_amount', 'interval_rate', 'curve_amount', 'curve_rate', 'composite', 'inner_mongolia'].forEach(function (k) {
+      ok(!!E.METHOD_META[k] && !!E.METHOD_META[k].name, '方法元数据完整：' + k);
+    });
+    ok(E.normalizeParams({ method: '不存在的' }).method === 'interval_amount', '未知方法回退到区间平均价浮动法');
+
+    var cc = E.cutCounts(11);
+    ok(cc.high === 2 && cc.low === 1, 'cutCounts(11) = 2高/1低', cc.high + '/' + cc.low);
+    var cc2 = E.cutCounts(31);
+    ok(cc2.high === 4 && cc2.low === 3, 'cutCounts(31) = 4高/3低', cc2.high + '/' + cc2.low);
+
+    /* ---------- 1. 区间平均价浮动法（金额）---------- */
+    lines.push('--- 区间平均价浮动法（金额）---');
+    var rowsA = [];
+    for (var i = 0; i < 8; i++) rowsA.push(P('B' + (i + 1), 100 + i));
+    var A = E.computePackage(rowsA, { method: 'interval_amount' }, {});
+    ok(A.validCount === 8 && A.poolCount === 6, '8 家 → 有效 8 / 去极值后 6', A.validCount + '/' + A.poolCount);
+    ok(near(A.a1, 103.5), 'A1 = 103.5', A.a1);
+    ok(near(A.a2, 103.5) && A.effectiveCount === 6, 'A2 = 103.5 / 区间内 6 家', A.a2 + ' / ' + A.effectiveCount);
+    ok(near(A.base, 103.5 * 0.9925), '基准价 = 103.5×(1−0.75%) = 102.72375', A.base);
+    ok(near(A.range.lo, 103.5 * 0.85) && near(A.range.hi, 103.5 * 1.10), '区间 [87.975, 113.85]', A.range.lo + '~' + A.range.hi);
+    ok(A.unit === '万元' && A.limitLabel === '最高投标价', '单位/限价标签为金额口径');
+
+    var b8 = A.rows.filter(function (r) { return r.bidder === 'B8'; })[0];
+    var expScore = Math.round((100 - 100 * 2 * Math.abs((107 - A.base) / A.base)) * 100) / 100;
+    ok(near(b8.priceScore, expScore, 0.011), '最高价 107 按 n1=2 扣分并保留 2 位', b8.priceScore + ' 期望≈' + expScore);
+    ok(near(b8.finalScore, Math.round(b8.priceScore * 0.4 * 100) / 100, 0.011), '最终得分 = 价格分 × 40%', b8.finalScore);
+
+    var B = E.computePackage(rowsA, { method: 'interval_amount', cap: 105 }, {});
+    ok(B.capInvalid === 2 && B.validCount === 6, '超最高价 2 家废标', B.capInvalid + '/' + B.validCount);
+    ok(near(B.base, 102.5 * 0.9925), '废标后基准价 = 102.5×0.9925', B.base);
+
+    var D = E.computePackage([P('X1', 100), P('X2', 101), P('X3', 102), P('X4', 200000)], { method: 'interval_amount' }, {});
+    ok(D.abnormalCount === 1 && D.validCount === 3, '异常高价（1000 倍）1 家废标', D.abnormalCount + '/' + D.validCount);
+
+    var F = E.computePackage([P('Y1', 100), P('Y2', 200000)], { method: 'interval_amount' }, {});
+    ok(F.abnormalCount === 1 && F.validCount === 1, '两家互相极端 → 只废更异常一家', F.abnormalCount + '/' + F.validCount);
+
+    var G = E.computePackage([P('Z1', 100), P('Z2', 100), P('Z3', 100), P('Z4', 150)], { method: 'interval_amount', w1: -1, w2: 1 }, {});
+    ok(G.fallback === true && G.effectiveCount === 4, '区间 0 家 → 回退剩余全体', G.fallback + '/' + G.effectiveCount);
+
+    /* ---------- 2. 区间平均价浮动法（折扣率）---------- */
+    lines.push('--- 区间平均价浮动法（折扣率）---');
+    var rowsC = [];
+    for (var j = 0; j < 6; j++) { var rc = P('R' + (j + 1), 90 + j); rc.section = 'S2'; rc.packageName = '包2'; rowsC.push(rc); }
+    var C = E.computePackage(rowsC, { method: 'interval_rate', cRate: 0 }, {});
+    ok(C.unit === '%' && C.limitLabel === '最高折扣率', '口径标签为折扣率', C.unit + '/' + C.limitLabel);
+    ok(near(C.a1, 92.5) && near(C.a2, 92.5), 'A3=92.5 / A4=92.5', C.a1 + ' / ' + C.a2);
+    ok(near(C.base, 92.5), '基准价 = 92.5%', C.base);
+
+    /* ---------- 3. 双边曲线（金额）---------- */
+    lines.push('--- 区间平均下浮双边曲线算法（金额）---');
+    var cv = E.computePackage([P('C1', 100), P('C2', 102), P('C3', 104), P('C4', 106), P('C5', 108)],
+      { method: 'curve_amount' }, {});
+    ok(near(cv.a1, 104) && near(cv.range.lo, 88.4) && near(cv.range.hi, 119.6), 'A1=104 / 区间 [0.85A1, 1.15A1]', cv.a1 + ' ' + cv.range.lo + '~' + cv.range.hi);
+    ok(cv.effectiveCount === 5 && !cv.fallback, '全部报价在区间内', cv.effectiveCount);
+    ok(near(cv.a2, 104), 'A2 = 104', cv.a2);
+    ok(near(cv.base, 104 * 0.98), '基准价 = 104×(1−2%) = 101.92', cv.base);
+    var c5 = cv.rows.filter(function (r) { return r.bidder === 'C5'; })[0];
+    var expCurve = Math.round(Math.pow(101.92 / 108, 1.2) * 100 * 100) / 100;
+    ok(near(c5.priceScore, expCurve, 0.011), '报价高于基准价 → (B/P)^n×100', c5.priceScore + ' 期望≈' + expCurve);
+    ok(near(c5.finalScore, Math.round(c5.priceScore * 0.4 * 100) / 100, 0.011), '最终得分 = 价格分 × 40%', c5.finalScore);
+    var c1 = cv.rows.filter(function (r) { return r.bidder === 'C1'; })[0];
+    var expCurve2 = Math.round(Math.pow(100 / 101.92, 0.8) * 100 * 100) / 100;
+    ok(near(c1.priceScore, expCurve2, 0.011), '报价低于基准价 → (P/B)^m×100', c1.priceScore + ' 期望≈' + expCurve2);
+
+    var cvf = E.computePackage([P('D1', 100), P('D2', 100), P('D3', 100), P('D4', 200)], { method: 'curve_amount' }, {});
+    ok(near(cvf.a1, 125) && near(cvf.a2, 125), '区间外无报价 → A2 退化为 A1=125', cvf.a1 + ' / ' + cvf.a2);
+    ok(cvf.fallback === true && near(cvf.base, 122.5), '退化后基准价 = 125×0.98 = 122.5', cvf.base);
+
+    var cvCap = E.computePackage([P('E1', 100), P('E2', 102), P('E3', 104), P('E4', 300)], { method: 'curve_amount', cap: 200 }, {});
+    ok(cvCap.capInvalid === 1 && cvCap.validCount === 3, '超最高投标价 1 家废标', cvCap.capInvalid + '/' + cvCap.validCount);
+
+    /* ---------- 4. 双边曲线（折扣率）---------- */
+    lines.push('--- 区间平均下浮双边曲线算法（折扣率）---');
+    var cvr = E.computePackage([P('F1', 90), P('F2', 91), P('F3', 92), P('F4', 93), P('F5', 94)],
+      { method: 'curve_rate' }, {});
+    ok(cvr.unit === '%' && cvr.limitLabel === '最高折扣率', '口径标签为折扣率', cvr.unit);
+    ok(near(cvr.a1, 92) && near(cvr.base, 92 * 0.98), 'A1=92 / 基准价 = 90.16%', cvr.a1 + ' / ' + cvr.base);
+    var cvrBad = E.computePackage([P('G1', 90), P('G2', 92), P('G3', 120)], { method: 'curve_rate', rateCap: 100 }, {});
+    ok(cvrBad.capInvalid === 1, '超最高折扣率 1 家废标', cvrBad.capInvalid);
+
+    /* ---------- 5. 区间复合平均价浮动法 ---------- */
+    lines.push('--- 区间复合平均价浮动法 ---');
+    var co4 = E.computePackage([P('H1', 100), P('H2', 101), P('H3', 102), P('H4', 103)],
+      { method: 'composite', cRate: 0, floatDir: 'plus', n1: 1.5, n2: 1, weight: 50 }, {});
+    ok(near(co4.a1, 101.5), 'M≤5 → A1 = 101.5', co4.a1);
+    ok(near(co4.base, 101.5) && co4.effectiveCount === 0, 'M≤5 基准价 = A1×(1+0) = 101.5', co4.base);
+    var h4 = co4.rows.filter(function (r) { return r.bidder === 'H4'; })[0];
+    ok(near(h4.priceScore, Math.round((100 - 100 * 1.5 * ((103 - 101.5) / 101.5)) * 100) / 100, 0.011),
+      '得分 = 100 − 100×n1×偏差', h4.priceScore);
+    ok(near(h4.finalScore, Math.round(h4.priceScore * 0.5 * 100) / 100, 0.011), '最终得分 = 价格分 × 50%', h4.finalScore);
+
+    var co6 = E.computePackage([P('I1', 100), P('I2', 101), P('I3', 102), P('I4', 103), P('I5', 104), P('I6', 105)],
+      { method: 'composite', cRate: 0 }, {});
+    ok(near(co6.a1, 102.5) && near(co6.base, 102.5), 'M>5 全部在区间1内 → A4 = 102.5', co6.a1 + ' / ' + co6.base);
+    ok(co6.effectiveCount === 6, '区间1内 6 家', co6.effectiveCount);
+
+    var co0 = E.computePackage([P('J1', 100), P('J2', 100), P('J3', 100), P('J4', 100), P('J5', 100), P('J6', 150)],
+      { method: 'composite', cRate: 0, w1: -1, w2: 1 }, {});
+    ok(near(co0.a1, 108.333333, 1e-5) && near(co0.base, 108.333333, 1e-5), '区间1内无报价 → A3 = A2', co0.a1 + ' / ' + co0.base);
+    ok(co0.effectiveCount === 0, '区间1内 0 家', co0.effectiveCount);
+
+    var coC = E.computePackage([P('K1', 100), P('K2', 110)], { method: 'composite', cRate: 2, floatDir: 'minus' }, {});
+    ok(near(coC.base, 105 * 0.98), '基准价 = A×(1−C)，C=2% → 102.9', coC.base);
+
+    var prop = E.computePackage([P('L1', 100), P('L2', 100), P('L3', 100), P('L4', 100), P('L5', 100), P('L6', 100), P('L7', 200000)], { method: 'composite' }, {});
+    ok(prop.abnormalCount === 1 && prop.validCount === 6, '复合价同样剔除异常报价', prop.abnormalCount + '/' + prop.validCount);
+
+    /* ---------- 6. 内蒙古电力经济标 ---------- */
+    lines.push('--- 内蒙古电力经济标 ---');
+    var im = E.computePackage([P('M1', 100), P('M2', 101), P('M3', 102), P('M4', 103), P('M5', 104), P('M6', 105)],
+      { method: 'inner_mongolia', w1: -15, w2: 5, imFloat: 0.5, n1: 0.6, n2: 0.5, weight: 50 }, {});
+    ok(near(im.a1, 102.5), 'X1 = 102.5', im.a1);
+    ok(near(im.range.lo, 102.5 * 0.85) && near(im.range.hi, 102.5 * 1.05), '区间 [-15%, +5%] → [87.125, 107.625]', im.range.lo + '~' + im.range.hi);
+    ok(im.effectiveCount === 6 && near(im.a2, 102.5), 'X2 = 102.5（全部在区间内）', im.a2);
+    ok(near(im.base, 102.5 * 1.005), '基准价 = X2×(1+0.5%) = 103.0125', im.base);
+    var m6 = im.rows.filter(function (r) { return r.bidder === 'M6'; })[0];
+    var dev4 = Math.round(((105 - 103.0125) / 103.0125) * 10000) / 10000;
+    var expIm = Math.round((50 - 100 * 0.6 * Math.abs(dev4)) * 100) / 100;
+    ok(near(m6.priceScore, expIm, 0.011), '得分 = 权值 − 100×N1×偏差(4位)', m6.priceScore + ' 期望≈' + expIm);
+    ok(near(m6.finalScore, m6.priceScore), '价格权值即满分，不再乘权重', m6.finalScore);
+    ok(im.showPercent === false && im.weightPoints === true, '不显示百分制列', im.showPercent + '/' + im.weightPoints);
+    ok(im.unit === '元', '报价单位为元', im.unit);
+
+    // 含本数：构造一家报价正好等于区间上限
+    var p1 = 100, p2 = 110.52631578947368; // p2 = 1.05×(p1+p2)/2
+    var imEdge = E.computePackage([P('N1', p1), P('N2', p2)],
+      { method: 'inner_mongolia', w1: -15, w2: 5, imFloat: 0, n1: 0.6, n2: 0.5, weight: 50 }, {});
+    var x1e = (p1 + p2) / 2;
+    ok(near(imEdge.range.hi, p2, 1e-6) && imEdge.effectiveCount === 2, '区间含本数：等于上限的报价计入', imEdge.range.hi + ' vs ' + p2 + ' 家数=' + imEdge.effectiveCount);
+
+    var imZero = E.computePackage([P('O1', 100), P('O2', 100), P('O3', 200)],
+      { method: 'inner_mongolia', w1: -1, w2: 1, imFloat: 1 }, {});
+    ok(imZero.fallback === true && near(imZero.base, imZero.a1 * 1.01), '区间内 0 家 → X2=X1', imZero.fallback + ' base=' + imZero.base);
+
+    var imBad = E.computePackage([P('Q1', 100), P('Q2', 200000)], { method: 'inner_mongolia' }, {});
+    ok(imBad.abnormalCount === 1, '内蒙古同样 1000 倍异常报价废标', imBad.abnormalCount);
+
+    var imCap = E.computePackage([P('P1', 100), P('P2', 120), P('P3', 300)], { method: 'inner_mongolia', cap: 200 }, {});
+    ok(imCap.capInvalid === 1 && imCap.validCount === 2, '超最高投标价 1 家废标', imCap.capInvalid);
+
+    /* ---------- 浮动系数说明 ---------- */
+    lines.push('--- 浮动系数说明 ---');
+    ok(E.describeC(E.normalizeParams({ method: 'curve_amount' })) === '下浮 2.00%', '曲线法说明 = 下浮 2.00%', E.describeC(E.normalizeParams({ method: 'curve_amount' })));
+    ok(E.describeC(E.normalizeParams({ method: 'inner_mongolia', imFloat: 0.5 })) === '上浮 0.50%', '内蒙古说明 = 上浮 0.50%', E.describeC(E.normalizeParams({ method: 'inner_mongolia', imFloat: 0.5 })));
+    ok(near(E.baseFactor({ method: 'curve_rate', downA: 2 }), 0.98), '曲线法系数 = 1−a', E.baseFactor({ method: 'curve_rate', downA: 2 }));
+    ok(near(E.baseFactor({ method: 'inner_mongolia', imFloat: -3 }), 0.97), '内蒙古系数 = 1+浮动', E.baseFactor({ method: 'inner_mongolia', imFloat: -3 }));
+
+    /* ---------- 分组与导出基础 ---------- */
+    lines.push('--- 分组 / Excel ---');
+    var all = E.analyzeAll(rowsA.concat(rowsC), { method: 'interval_amount' });
+    ok(all.packages.length === 2 && all.totals.bidders === 14, '按分标+分包分组 2 个标包 / 14 行', all.packages.length + '/' + all.totals.bidders);
+
+    var buf = XL.writeWorkbook([{ name: '测试表', rows: [['分标名称', '分包名称', '投标人名称', '投标价格(万元)'], ['S1', '包1', '华能电气', 1080], ['S1', '包1', '中电装备', 1125.5]] }]);
+    var wb = await XL.readWorkbook(buf);
+    var sh = wb.sheets && wb.sheets[0];
+    var got = sh && sh.rows && sh.rows[1];
+    ok(!!got && got[2] === '华能电气' && Number(got[3]) === 1080, 'xlsx 写出→回读 中文/数字正确', JSON.stringify(got));
+
+    var csv = XL.parseDelimited('分标,分包,投标人,价格\nS1,包1,"华能,电气",1080\n', ',');
+    ok(csv.length === 2 && csv[1][2] === '华能,电气' && csv[1][3] === '1080', 'CSV 带引号字段解析正确', JSON.stringify(csv[1]));
+  } catch (e) {
+    fail++;
+    lines.push('FAIL  抛出异常: ' + (e && e.stack ? e.stack : e));
+  }
+
+  var head = (fail === 0 ? 'SMOKE:PASS ' : 'SMOKE:FAIL ') + pass + '/' + (pass + fail);
+  document.title = head;
+  lines.unshift(head);
+  document.getElementById('out').textContent = lines.join('\n');
+  console.log(head);
+})();
+</script>
+</body>
+</html>

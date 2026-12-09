@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BIG:INIT</title>
+<style>body{font:12px monospace;margin:0}#wrap{display:flex}iframe{width:1100px;height:820px;border:1px solid #ccc}#out{padding:8px;white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="../sgcc-bid-analyzer/batch.html"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    for (var t = 0; t < (ms || 60000); t += 200) { if (fn()) return true; await sleep(200); }
+    return false;
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) { if (c) { pass++; lines.push('PASS  ' + n); } else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); } }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+
+  var frame = document.getElementById('app');
+  await new Promise(function (res) {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') { setTimeout(res, 400); return; }
+    frame.addEventListener('load', function () { setTimeout(res, 400); });
+  });
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+
+  try {
+    mark('build');
+    var TOTAL_PKG = 210, PER_PKG = 100;           // 21,000 行，超过原来的 2 万行上限
+    var rows = [['分标名称', '分包名称', '投标人名称', '投标价格(万元)']];
+    for (var p = 1; p <= TOTAL_PKG; p++) {
+      for (var i = 1; i <= PER_PKG; i++) {
+        rows.push(['分标压测', '包' + p, '厂家' + p + '-' + i, 1000 + (p % 7) * 10 + i]);
+      }
+    }
+    var bytes = w.XLSXLite.writeWorkbook([{ name: '开标记录', rows: rows }]);
+    var file = new w.File([new Uint8Array(bytes)], '压测21000行.xlsx',
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    var dt = new w.DataTransfer(); dt.items.add(file);
+    var input = $('fileInput'); input.files = dt.files;
+
+    mark('import');
+    var t0 = performance.now();
+    fire(input, 'change');
+
+    var imported = await waitFor(function () { return $('rowCount').textContent === '21000 行'; }, 180000);
+    ok(imported, '单表页成功导入 21,000 行（超过原 2 万行上限），耗时约 ' + Math.round(performance.now() - t0) + ' ms', $('rowCount').textContent);
+    if (!imported) return finish();
+    await sleep(200);
+
+    var shown = d.querySelectorAll('#entryBody tr').length;
+    ok(shown === 30, '默认每页 30 条，只渲染当前页', shown);
+    var pageInfo = $('pageInfo').textContent;
+    ok(pageInfo.indexOf('共 21000 条') >= 0, '分页信息显示总数 21,000', pageInfo);
+
+    var firstBidder = d.querySelectorAll('#entryBody tr')[0].querySelector('[data-field="bidder"]').value;
+    click($('pageNext'));
+    await sleep(250);
+    var firstBidder2 = d.querySelectorAll('#entryBody tr')[0].querySelector('[data-field="bidder"]').value;
+    ok(firstBidder2 !== firstBidder, '翻页后首行变化', firstBidder + ' → ' + firstBidder2);
+
+    var nums = Array.prototype.slice.call(d.querySelectorAll('#pageNums [data-page]'));
+    var lastPage = nums.length ? nums[nums.length - 1].getAttribute('data-page') : '0';
+    ok(Number(lastPage) === 700, '总页数 = 700（21000 / 30）', lastPage);
+    click(nums[nums.length - 1]);
+    await sleep(250);
+    ok(d.querySelectorAll('#entryBody tr').length === 30, '最后一页 30 条', d.querySelectorAll('#entryBody tr').length);
+
+    mark('calc');
+    var t1 = performance.now();
+    click($('calcBtn'));
+    var calced = await waitFor(function () { return $('resultsCard').hidden === false; }, 240000);
+    ok(calced, '21,000 行全部计算完成，耗时约 ' + Math.round(performance.now() - t1) + ' ms');
+    if (!calced) return finish();
+    await sleep(300);
+    var pkgs = d.querySelectorAll('#pkgList .b-pkg').length;
+    ok(pkgs === TOTAL_PKG, '结果 ' + TOTAL_PKG + ' 个标包', pkgs);
+    ok($('resultSub').textContent.indexOf(TOTAL_PKG + ' 个标包') >= 0, '结果摘要含标包数', $('resultSub').textContent);
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'BIG:PASS ' : 'BIG:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

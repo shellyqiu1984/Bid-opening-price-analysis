@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WEB:INIT</title>
+<style>body{font:12px monospace;margin:0}#wrap{display:flex}iframe{width:1100px;height:820px;border:1px solid #ccc}#out{padding:8px;white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="about:blank"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    for (var t = 0; t < (ms || 60000); t += 200) { if (fn()) return true; await sleep(200); }
+    return false;
+  }
+  function xhrBuffer(url) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(); x.open('GET', url, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); }; x.send();
+    });
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) { if (c) { pass++; lines.push('PASS  ' + n); } else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); } }
+
+  var frame = document.getElementById('app');
+  frame.src = '../sgcc-bid-analyzer/batch.html';
+  await new Promise(function (res) { frame.addEventListener('load', function () { setTimeout(res, 500); }); });
+
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+  async function importFile(name, url) {
+    var buf = await xhrBuffer(url);
+    var file = new w.File([new Uint8Array(buf)], name, { type: 'application/octet-stream' });
+    var dt = new w.DataTransfer(); dt.items.add(file);
+    var input = $('fileInput'); input.files = dt.files;
+    fire(input, 'change');
+  }
+  function entryRow(tr) {
+    function v(f) { var n = tr.querySelector('[data-field="' + f + '"]'); return n ? String(n.value || '').trim() : ''; }
+    return { section: v('section'), pkg: v('packageName'), bidder: v('bidder'), price: v('price') };
+  }
+
+  try {
+    try { w.localStorage.clear(); } catch (e) { }
+    w.confirm = function () { return true; };
+
+    /* ---------- 1. 导入 MHTML 网页 ---------- */
+    await importFile('低压电力电缆-江苏.mhtml', '../.fixtures/华东网页样例.mhtml');
+    var gotWeb = await waitFor(function () { return $('rowCount').textContent !== '0 行'; }, 30000);
+    ok(gotWeb, '导入 mhtml 网页', $('rowCount').textContent);
+    if (gotWeb) {
+      ok($('rowCount').textContent === '5 行', '网页表格识别出 5 条报价', $('rowCount').textContent);
+      var first = entryRow(d.querySelectorAll('#entryBody tr')[0]);
+      ok(first.section === '低压电力电缆-江苏', '分标名称取自「分标名称」列而不是「分标编号」', first.section);
+      ok(first.pkg === '包1', '分包名称识别为 包1', first.pkg);
+      ok(first.bidder === '江苏中超电缆股份有限公司', '投标人名称识别正确', first.bidder);
+      ok(Math.abs(Number(String(first.price).replace(/,/g, '')) - 7361.477421) < 1e-6, '投标价格（带千分位）解析正确', first.price);
+      var bidders = Array.prototype.map.call(d.querySelectorAll('#entryBody tr'), function (tr) { return entryRow(tr).bidder; });
+      ok(bidders.length === 5 && bidders.indexOf('远东电缆有限公司') >= 0, '五家投标人全部导入', bidders.join(','));
+      ok($('fileInput').accept.indexOf('mhtml') >= 0, '文件选择框已支持 mhtml');
+    }
+
+    /* ---------- 2. 导入 华东 原稿（多工作表、带分标编号/轮次/折扣率） ---------- */
+    click($('clearBtn'));
+    await sleep(200);
+    await importFile('华东样例.xlsx', '../.fixtures/华东样例.xlsx');
+    var gotXlsx = await waitFor(function () { return $('rowCount').textContent === '595 行'; }, 60000);
+    ok(gotXlsx, '导入华东原稿 600 行，跳过 5 条「不开标」', $('rowCount').textContent);
+    if (gotXlsx) {
+      var sections = {};
+      Array.prototype.forEach.call(d.querySelectorAll('#entryBody tr'), function (tr) {
+        var c = entryRow(tr); sections[c.section] = (sections[c.section] || 0) + 1;
+      });
+      ok(!sections['GWLHCG-HDZJ-2602-0001'], '分标名称没有被分标编号覆盖');
+      click($('calcBtn'));
+      var calced = await waitFor(function () { return $('resultsCard').hidden === false; }, 60000);
+      ok(calced, '华东数据可以正常计算');
+      if (calced) {
+        var pkgs = Array.prototype.map.call(d.querySelectorAll('#pkgList .b-pkg-title span'), function (n) { return n.textContent.trim(); });
+        ok(pkgs.length === 3, '计算出 3 个分包', pkgs.join(','));
+        var detail = $('pkgList').textContent;
+        ok(detail.indexOf('江苏中超电缆股份有限公司') >= 0, '明细包含投标人');
+        ok(detail.indexOf('7,690') < 0 && detail.indexOf('7361') < 0 && /\d{4}\.\d{6}/.test(detail), '价格按数值显示（不带千分位）');
+      }
+    }
+    /* ---------- 3. 多分标页也能导入网页 ---------- */
+    var f2 = document.createElement('iframe');
+    f2.src = '../sgcc-bid-analyzer/multi.html';
+    f2.style.width = '1100px'; f2.style.height = '700px';
+    document.getElementById('wrap').appendChild(f2);
+    await new Promise(function (res) { f2.addEventListener('load', function () { setTimeout(res, 500); }); });
+    var w2 = f2.contentWindow, d2 = f2.contentDocument;
+    try { w2.localStorage.clear(); } catch (e) { }
+    var buf2 = await xhrBuffer('../.fixtures/华东网页样例.mhtml');
+    var dt2 = new w2.DataTransfer();
+    dt2.items.add(new w2.File([new Uint8Array(buf2)], '低压电力电缆-江苏.mhtml', { type: 'application/octet-stream' }));
+    var in2 = d2.getElementById('fileInput'); in2.files = dt2.files;
+    in2.dispatchEvent(new w2.Event('change', { bubbles: true }));
+    var gotMulti = await waitFor(function () { return d2.querySelectorAll('#recordsBody tr').length > 0; }, 60000);
+    ok(gotMulti, '多分标页导入 mhtml 成功');
+    if (gotMulti) {
+      var recText = d2.getElementById('recordsBody').textContent;
+      ok(recText.indexOf('低压电力电缆-江苏') >= 0, '多分标识别出分标名称', recText.slice(0, 40));
+      ok(d2.querySelectorAll('#recordsBody tr').length === 1, '合并为 1 个分标', d2.querySelectorAll('#recordsBody tr').length);
+    }
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'WEB:PASS ' : 'WEB:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>BATCH-EXPORT:INIT</title>
+<style>body{font:12px monospace;margin:0}#wrap{display:flex}iframe{width:1000px;height:800px;border:1px solid #ccc}#out{white-space:pre-wrap;word-break:break-all;max-width:400px}</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="../sgcc-bid-analyzer/batch.html"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<pre id="b64" hidden></pre>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    for (var t = 0; t < (ms || 20000); t += 150) { if (fn()) return true; await sleep(150); }
+    return false;
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) { if (c) { pass++; lines.push('PASS  ' + n); } else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); } }
+
+  var frame = document.getElementById('app');
+  await new Promise(function (res) {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') { setTimeout(res, 400); return; }
+    frame.addEventListener('load', function () { setTimeout(res, 400); });
+  });
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+
+  var blobs = [], downloads = [];
+  w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+  w.URL.revokeObjectURL = function () { };
+  w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+  w.confirm = function () { return true; };
+
+  try {
+    try { w.localStorage.clear(); } catch (e) { }
+    var X = w.XLSXLite;
+    var rows = [['分标名称', '分包名称', '投标人名称', '投标价格(万元)'],
+      ['分标A', '包1', '甲电缆有限公司', 100],
+      ['分标A', '包1', '乙电缆有限公司', 101],
+      ['分标A', '包1', '丙电缆有限公司', 102],
+      ['分标A', '包2', '甲电缆有限公司', 200],
+      ['分标A', '包2', '乙电缆有限公司', 201]];
+    var bytes = X.writeWorkbook([{ name: '开标记录', rows: rows }]);
+    var file = new w.File([new Uint8Array(bytes)], '测试.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    var dt = new w.DataTransfer(); dt.items.add(file);
+    var input = $('fileInput'); input.files = dt.files; fire(input, 'change');
+
+    var imported = await waitFor(function () { return d.querySelectorAll('#entryBody tr').length === 5; }, 20000);
+    ok(imported, '导入 5 行', d.querySelectorAll('#entryBody tr').length);
+    if (!imported) { return finish(); }
+
+    click(d.getElementById('clearWatch'));
+    await sleep(150);
+    // 设置项目名称与开标日期，验证写进导出表
+    var pj = $('pProject'); pj.value = '测试项目'; pj.dispatchEvent(new w.Event('input', { bubbles: true }));
+    var pd = $('pDate'); pd.value = '2026-11-24'; pd.dispatchEvent(new w.Event('input', { bubbles: true }));
+    await sleep(150);
+    $('watchInput').value = '甲';
+    click($('addWatch'));
+    await sleep(200);
+    ok(d.querySelectorAll('#watchChips .m-chip').length === 1, '关注厂家已添加', d.querySelectorAll('#watchChips .m-chip').length);
+    ok(d.querySelectorAll('#entryBody tr.hl').length === 2, '录入表高亮 2 行（甲在包1、包2各一条）', d.querySelectorAll('#entryBody tr.hl').length);
+
+    click($('calcBtn'));
+    await waitFor(function () { return $('resultsCard').hidden === false; }, 20000);
+    await sleep(300);
+    // 第二个包默认折叠，展开后再统计
+    var heads = d.querySelectorAll('#pkgList .b-pkg-head');
+    if (heads[1]) { click(heads[1]); await sleep(200); }
+    ok(d.querySelectorAll('#pkgList tbody tr.hl').length === 2, '结果明细高亮 2 行（两个包各 1 家）', d.querySelectorAll('#pkgList tbody tr.hl').length);
+
+    downloads.length = 0; blobs.length = 0;
+    click($('exportAll'));
+    await sleep(800);
+    ok(downloads.length === 1, '导出 1 个文件', downloads.join('|'));
+    ok(downloads[0].indexOf('分标A_') === 0, '文件名 = 分标名称_项目名称_时间', downloads[0]);
+    var buf = await blobs[0].arrayBuffer();
+    var rawText = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+    var styled = rawText.split('s="2"').length - 1;
+    ok(styled >= 9, '导出文件中确有带底纹的单元格', styled);
+    ok(rawText.indexOf('FFFFF2CC') >= 0, '导出文件包含黄色底纹定义');
+    ok(rawText.indexOf('2026-11-24') >= 0, '导出表写入开标日期');
+    ok(rawText.indexOf('测试项目') >= 0, '导出表写入项目名称');
+    var wbOut = await w.XLSXLite.readWorkbook(new Uint8Array(buf));
+    var order = wbOut.sheets.map(function (s) { return s.name; });
+    ok(order.slice(0, 2).join(',') === '包汇总,关注厂家', '关注厂家表紧跟在包汇总后面', order.slice(0, 3).join(','));
+    ok(order.indexOf('关注厂家汇总') < 0, '不再生成「关注厂家汇总」表', order.join(','));
+    var sumSheet = wbOut.sheets.filter(function (s) { return s.name === '包汇总'; })[0];
+    var watchSheet = wbOut.sheets.filter(function (s) { return s.name === '关注厂家'; })[0];
+    var detailSheet = wbOut.sheets.filter(function (s) { return s.name !== '包汇总' && s.name !== '关注厂家'; })[0];
+    function headOf(sheet) {
+      var r = (sheet.rows || []).filter(function (x) { return x[0] === '序号'; })[0] || [];
+      return r.map(function (v) { return String(v); });
+    }
+    ok(headOf(watchSheet).indexOf('最终得分') >= 0, '关注厂家表含最终得分列', headOf(watchSheet).join('|'));
+    ok(headOf(watchSheet).indexOf('价格分(百分制)') >= 0, '关注厂家表价格分列已统一为「价格分(百分制)」', headOf(watchSheet).join('|'));
+    var wHead = headOf(watchSheet);
+    ok(wHead.indexOf('有效投标人') === wHead.indexOf('排名') + 1, '关注厂家表在排名后新增「有效投标人」列', wHead.join('|'));
+    ok(wHead.indexOf('得分排名') >= 0 && wHead.indexOf('得分排名') + 1 === wHead.indexOf('排名'),
+      '关注厂家表「排名」前有「得分排名」列', wHead.join('|'));
+    var wIdx0 = 0;
+    (watchSheet.rows || []).forEach(function (x, i) { if (x[0] === '序号') wIdx0 = i; });
+    var wRowA = (watchSheet.rows || [])[wIdx0 + 1] || [];
+    var ordVal = Number(wRowA[wHead.indexOf('排名')]);
+    var scoreRank = Number(wRowA[wHead.indexOf('得分排名')]);
+    ok(ordVal > 0 && ordVal >= scoreRank, '「排名」为包内序号次序（不小于得分名次）', ordVal + '/' + scoreRank);
+
+    var wIdx = 0;
+    (watchSheet.rows || []).forEach(function (x, i) { if (x[0] === '序号') wIdx = i; });
+    var wFirst = (watchSheet.rows || [])[wIdx + 1] || [];
+    var effVal = wFirst[wHead.indexOf('有效投标人')];
+    ok(Number(effVal) > 0, '有效投标人显示该包有效厂家数量', effVal);
+    ok(headOf(detailSheet).indexOf('价格分(百分制)') >= 0, '明细表价格分列已统一为「价格分(百分制)」', headOf(detailSheet).join('|'));
+    ok(headOf(detailSheet).indexOf('最终得分') >= 0, '明细表含最终得分列', headOf(detailSheet).join('|'));
+    var devRow = (detailSheet.rows || []).filter(function (x) { return x[0] === '序号'; })[0];
+    var hdrRow = headOf(detailSheet);
+    var fsIdx = hdrRow.indexOf('最终得分') >= 0 ? hdrRow.indexOf('最终得分') : -1;
+    var fIdx = 0;
+    (detailSheet.rows || []).forEach(function (x, i) { if (x[0] === '序号') fIdx = i; });
+    var firstData = (detailSheet.rows || [])[fIdx + 1] || [];
+    ok(fsIdx >= 0 && Math.abs(Number(firstData[fsIdx]) - 39.99) < 1e-6, '最终得分 = 价格分 × 权重', firstData[fsIdx]);
+    var arr = new Uint8Array(buf);
+    var bin = '';
+    for (var i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+    document.getElementById('b64').textContent = btoa(bin);
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'BEXPORT:PASS ' : 'BEXPORT:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

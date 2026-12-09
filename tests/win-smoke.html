@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>WIN:INIT</title>
+<style>body{font:12px monospace;margin:0}#wrap{display:flex}iframe{width:1200px;height:900px;border:1px solid #ccc}#out{padding:8px;white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="about:blank"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    for (var t = 0; t < (ms || 120000); t += 60) { if (fn()) return true; await sleep(60); }
+    return false;
+  }
+  function xhrBuffer(u) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(); x.open('GET', u, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); }; x.send();
+    });
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) { if (c) { pass++; lines.push('PASS  ' + n); } else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); } }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+
+  var frame = document.getElementById('app');
+  frame.src = '../sgcc-bid-analyzer/win.html';
+  await new Promise(function (res) { frame.addEventListener('load', function () { setTimeout(res, 700); }); });
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+
+  var blobs = [], downloads = [];
+  w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+  w.URL.revokeObjectURL = function () { };
+  w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+
+  try {
+    try { w.localStorage.clear(); } catch (e) { }
+
+    mark('pdf');
+    var buf1 = await xhrBuffer('../.fixtures/中标结果样例.pdf');
+    var dt1 = new w.DataTransfer();
+    dt1.items.add(new w.File([new Uint8Array(buf1)], '中标结果.pdf', { type: 'application/pdf' }));
+    var in1 = $('winFile'); in1.files = dt1.files;
+    in1.dispatchEvent(new w.Event('change', { bubbles: true }));
+    var gotWin = await waitFor(function () { return $('winStatus').textContent.indexOf('已导入') >= 0; }, 120000);
+    ok(gotWin, 'PDF 中标结果导入', $('winStatus').textContent);
+    ok($('winMeta').textContent.indexOf('SL265F') >= 0, '识别招标编号', $('winMeta').textContent);
+
+    mark('analysis');
+    var buf2 = await xhrBuffer('../.fixtures/1kv架空绝缘导线_分析样例.xlsx');
+    var dt2 = new w.DataTransfer();
+    dt2.items.add(new w.File([new Uint8Array(buf2)], '1kv架空绝缘导线_2026年西北、西藏区域第二次联合采购_20261125_1458.xlsx',
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    var in2 = $('anaFile'); in2.files = dt2.files;
+    in2.dispatchEvent(new w.Event('change', { bubbles: true }));
+    var gotAna = await waitFor(function () { return $('anaStatus').textContent.indexOf('已导入') >= 0; }, 120000);
+    ok(gotAna, '开标分析表导入', $('anaStatus').textContent);
+    ok($('anaStatus').textContent.indexOf('22 个分包') >= 0, '解析出 22 个分包', $('anaStatus').textContent);
+    ok(!$('runBtn').disabled, '两个文件都导入后可比对');
+
+    mark('watch');
+    $('watchInput').value = '晨光';
+    click($('addWatch'));
+    await sleep(200);
+
+    mark('run');
+    click($('runBtn'));
+    var ran = await waitFor(function () { return !$('resultCard').hidden; }, 60000);
+    ok(ran, '开始比对');
+    if (ran) {
+      var pkgRows = d.querySelectorAll('#pkgBody tr').length;
+      ok(pkgRows === 22, '每包比对 22 行', pkgRows);
+      var body = $('pkgBody').textContent;
+      ok(body.indexOf('安徽明都电力线缆有限公司') >= 0, '包含中标厂家（甘肃包1 安徽明都）', body.slice(0, 80));
+      ok(body.indexOf('1625.087013') >= 0, '包含中标价 1625.087013');
+      ok(body.indexOf('1kv架空绝缘导线-甘肃') >= 0, '包含分标名称');
+      var cat = $('watchGroups').textContent;
+      ok(cat.indexOf('1kv架空绝缘导线') >= 0, '按物资类别分组标题', cat.slice(0, 40));
+      ok(cat.indexOf('晨光') >= 0, '关注厂家出现在比对中', cat.slice(0, 80));
+    }
+
+    // 排序：分标名称 + 包号自然顺序
+    var seq = Array.prototype.slice.call(d.querySelectorAll('#pkgBody tr')).map(function (tr) {
+      return tr.children[3].textContent.trim();
+    });
+    var secs2 = Array.prototype.slice.call(d.querySelectorAll('#pkgBody tr')).map(function (tr) {
+      return tr.children[2].textContent.trim();
+    });
+    var okSort = true;
+    for (var si = 1; si < seq.length; si++) {
+      var p1 = Number((seq[si - 1].match(/\d+/) || [0])[0]);
+      var p2 = Number((seq[si].match(/\d+/) || [0])[0]);
+      if (secs2[si] !== secs2[si - 1]) continue;      // 换分标时包号重新开始
+      if (p2 < p1) { okSort = false; break; }
+    }
+    ok(okSort, '包号按自然顺序排列', seq.slice(0, 6).join(','));
+
+    mark('export');
+    downloads.length = 0; blobs.length = 0;
+    click($('exportBtn'));
+    await sleep(900);
+    ok(downloads.length === 1 && downloads[0].indexOf('SL265F') === 0, '导出文件名以招标编号开头', downloads.join('|'));
+    if (blobs.length) {
+      var wb = await w.XLSXLite.readWorkbook(new Uint8Array(await blobs[0].arrayBuffer()));
+      ok(wb.sheets.length === 3, '导出 3 张表', wb.sheets.map(function (s) { return s.name; }).join(','));
+      var head = (wb.sheets[0].rows || []).filter(function (r) { return r[0] === '序号'; })[0] || [];
+      ok(head.indexOf('关注厂家') >= 0 && head.indexOf('中标厂家') >= 0, '导出表头含关注厂家/中标厂家', head.join('|'));
+    }
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'WIN:PASS ' : 'WIN:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

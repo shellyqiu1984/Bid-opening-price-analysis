@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PERFILE:INIT</title>
+<style>
+  body { font: 12px/1.55 Consolas, "Microsoft YaHei", monospace; margin: 0; }
+  #wrap { display: flex; }
+  iframe { width: 1100px; height: 860px; border: 1px solid #ccc; }
+  #out { padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="../sgcc-bid-analyzer/multi.html"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  var lines = [], pass = 0, fail = 0;
+  function ok(cond, name, extra) {
+    if (cond) { pass++; lines.push('PASS  ' + name); }
+    else { fail++; lines.push('FAIL  ' + name + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    var limit = ms || 60000;
+    for (var t = 0; t < limit; t += 150) { if (fn()) return true; await sleep(150); }
+    return false;
+  }
+  function xhrBuffer(url) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest();
+      x.open('GET', url, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); };
+      x.send();
+    });
+  }
+
+  var frame = document.getElementById('app');
+  await new Promise(function (res) {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') { setTimeout(res, 400); return; }
+    frame.addEventListener('load', function () { setTimeout(res, 400); });
+  });
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+
+  try {
+    try { w.localStorage.clear(); } catch (e) { }
+    var names = ['1kv架空绝缘导线-甘肃.xlsx', '1kv架空绝缘导线-宁夏.xlsx', '1kv架空绝缘导线-新疆.xlsx'];
+    var dt = new w.DataTransfer();
+    for (var i = 0; i < names.length; i++) {
+      var buf = await xhrBuffer('../.fixtures/' + names[i]);
+      dt.items.add(new w.File([new Uint8Array(buf)], names[i], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      }));
+    }
+    var input = $('fileInput');
+    input.files = dt.files;
+    fire(input, 'change');
+
+    var imported = await waitFor(function () { return d.querySelectorAll('#recordsBody tr').length === 3; }, 30000);
+    ok(imported, '一次导入 3 个独立分标文件，解析出 3 条分标记录', d.querySelectorAll('#recordsBody tr').length);
+    if (!imported) { finish(); return; }
+
+    var rows = d.querySelectorAll('#recordsBody tr');
+    var names2 = [];
+    var pkgCounts = [];
+    var rowCounts = [];
+    rows.forEach(function (tr) {
+      var tds = tr.querySelectorAll('td');
+      names2.push(tds[0].textContent.trim());
+      pkgCounts.push(Number(tds[3].textContent));
+      rowCounts.push(Number(tds[4].textContent));
+    });
+    ok(names2.indexOf('1kv架空绝缘导线-甘肃') >= 0, '分标名称取自「分标名称」列：甘肃');
+    ok(names2.indexOf('1kv架空绝缘导线-宁夏') >= 0, '分标名称取自「分标标段」列：宁夏');
+    ok(names2.indexOf('1kv架空绝缘导线-新疆') >= 0, '无分标列时取文件名：新疆', names2.join('|'));
+    ok(pkgCounts.join(',') === '4,1,10', '分包数 甘肃4 / 宁夏1 / 新疆10', pkgCounts.join(','));
+    ok(rowCounts.join(',') === '1462,365,3651', '投标人行数 1462 / 365 / 3651', rowCounts.join(','));
+
+    click($('calcAll'));
+    var calced = await waitFor(function () { return $('resultCard').hidden === false; }, 60000);
+    ok(calced, '三个分标一次性计算完成');
+    if (!calced) { finish(); return; }
+
+    var detail = $('detailList').textContent;
+    var expect = [
+      ['甘肃 包1', '1638.497902'],
+      ['甘肃 包4', '1638.163311'],
+      ['宁夏 包1', '2009.068625'],
+      ['新疆 包1', '1510.556722'],
+      ['新疆 包6', '1511.147037']
+    ];
+    expect.forEach(function (e) {
+      ok(detail.indexOf(e[1]) >= 0, e[0] + ' 基准价 = ' + e[1]);
+    });
+    ok(d.querySelectorAll('#summaryBody tr').length === 3, '汇总 3 行', d.querySelectorAll('#summaryBody tr').length);
+
+    var subNames = Array.prototype.map.call(d.querySelectorAll('#detailList .m-sub-name b'), function (n) { return n.textContent.trim(); });
+    var xjNames = subNames.slice(subNames.length - 10);
+    ok(xjNames.join(',') === '包1,包2,包3,包4,包5,包6,包7,包8,包9,包10', '多分标分包按包1…包10排序', xjNames.join(','));
+
+    var downloads = [];
+    w.URL.createObjectURL = function () { return 'blob:stub'; };
+    w.URL.revokeObjectURL = function () { };
+    w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+    click($('exportAll'));
+    await sleep(600);
+    ok(downloads.length === 1 && downloads[0].indexOf('1kv架空绝缘导线_') === 0, '三个文件同属一个物资类别 → 合并为 1 个工作簿', downloads.join('|'));
+    ok($('toast').textContent.indexOf('1 个物资类别') >= 0, '导出提示为 1 个物资类别', $('toast').textContent);
+  } catch (e) {
+    fail++;
+    lines.push('FAIL  抛出异常: ' + (e && e.stack ? e.stack : e));
+  }
+
+  function finish() {
+    var head = (fail === 0 ? 'PERFILE:PASS ' : 'PERFILE:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+  finish();
+})();
+</script>
+</body>
+</html>

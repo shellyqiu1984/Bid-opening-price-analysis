@@ -1,0 +1,81 @@
+/* 中标结果比对页补充样式（复用 batch.css） */
+.m-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin: 4px 0 18px;
+}
+.m-metric {
+  background: #f8fafc;
+  border: 1px solid #e6ebf2;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.m-metric span { font-size: 12.5px; color: #6b7a90; }
+.m-metric b { font-size: 20px; color: #22304a; font-variant-numeric: tabular-nums; }
+.m-metric small { font-size: 12px; color: #93a1b5; }
+
+.w-sub {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #22304a;
+  margin: 20px 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid #4a7cf6;
+}
+
+.w-empty { text-align: center; color: #93a1b5; padding: 18px 0; }
+
+/* 比对公司名过长时换行 */
+.b-result-table td { vertical-align: middle; }
+
+/* 关注厂家输入条 */
+.w-watchline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 6px 0 14px;
+}
+.w-watchline > span { font-size: 13px; color: #6b7a90; }
+.w-watchline input {
+  width: 260px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #d8e0ea;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+/* 不一致行浅红提示 */
+.b-result-table tr.warn td { background: #fff7f6; }
+
+/* 项目名称 / 招标编号 */
+.w-meta {
+  display: flex;
+  gap: 26px;
+  flex-wrap: wrap;
+  margin: 4px 0 12px;
+  padding: 10px 14px;
+  background: #f6f9fe;
+  border: 1px solid #e3ecf9;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #5b6b82;
+}
+.w-meta b { color: #22304a; font-weight: 600; }
+.w-meta[hidden] { display: none; }
+/* 物资类别分组标题 */
+.w-cat {
+  margin: 16px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #22304a;
+  padding: 6px 10px;
+  background: #eef4ff;
+  border-left: 3px solid #4a7cf6;
+  border-radius: 6px;
+}

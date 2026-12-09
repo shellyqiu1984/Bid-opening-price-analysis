@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>REAL:INIT</title>
+<style>
+  body { font: 12px/1.55 Consolas, "Microsoft YaHei", monospace; margin: 0; }
+  #wrap { display: flex; }
+  iframe { width: 1100px; height: 860px; border: 1px solid #ccc; }
+  #out { padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="../sgcc-bid-analyzer/multi.html"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  var lines = [], pass = 0, fail = 0;
+  function ok(cond, name, extra) {
+    if (cond) { pass++; lines.push('PASS  ' + name); }
+    else { fail++; lines.push('FAIL  ' + name + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    var limit = ms || 60000, step = 200;
+    for (var t = 0; t < limit; t += step) { if (fn()) return true; await sleep(step); }
+    return false;
+  }
+  function xhrBuffer(url) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest();
+      x.open('GET', url, true);
+      x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); };
+      x.onerror = function () { rej(new Error('XHR 失败')); };
+      x.send();
+    });
+  }
+
+  var frame = document.getElementById('app');
+  await new Promise(function (res) {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') { setTimeout(res, 500); return; }
+    frame.addEventListener('load', function () { setTimeout(res, 500); });
+  });
+  var w = frame.contentWindow, d = frame.contentDocument;
+  function $(id) { return d.getElementById(id); }
+  function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+
+  try {
+    var buf;
+    try { buf = await xhrBuffer('../.fixtures/华北开标记录.xlsx'); }
+    catch (e) { ok(false, '读取真实文件失败（XHR 被拦截）'); throw e; }
+    ok(buf && buf.byteLength > 100000, '读到真实工作簿 ' + Math.round(buf.byteLength / 1024) + ' KB', buf && buf.byteLength);
+
+    var file = new w.File([new Uint8Array(buf)], '2026年华北区域第二次联合采购开标记录.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    });
+    var dt = new w.DataTransfer();
+    dt.items.add(file);
+    var input = $('fileInput');
+    input.files = dt.files;
+
+    var t0 = performance.now();
+    fire(input, 'change');
+    var imported = await waitFor(function () { return d.querySelectorAll('#recordsBody tr').length > 0; }, 120000);
+    var tImport = performance.now() - t0;
+    ok(imported, '导入完成，耗时 ' + Math.round(tImport) + ' ms');
+    if (!imported) { finish(); return; }
+    await sleep(500);
+
+    var rows = d.querySelectorAll('#recordsBody tr');
+    ok(rows.length === 18, '解析出 18 个分标', rows.length);
+
+    var sumPkgs = 0, sumRows = 0, sumValid = 0;
+    rows.forEach(function (tr) {
+      var tds = tr.querySelectorAll('td');
+      sumPkgs += Number(tds[3].textContent);
+      sumRows += Number(tds[4].textContent);
+      sumValid += Number(tds[5].textContent);
+    });
+    ok(sumPkgs === 113, '分包合计 = 113', sumPkgs);
+    ok(sumRows === 45451, '投标人行数 = 45451', sumRows);
+    ok(sumValid === 45337, '报价有效 = 45337（其余为不开标）', sumValid);
+
+    var t1 = performance.now();
+    click($('calcAll'));
+    var calced = await waitFor(function () { return $('resultCard').hidden === false; }, 180000);
+    var tCalc = performance.now() - t1;
+    ok(calced, '批量计算完成，耗时 ' + Math.round(tCalc) + ' ms');
+    if (!calced) { finish(); return; }
+
+    var summaryText = $('summaryBody').textContent;
+    var detailText = $('detailList').textContent;
+
+    // 与 Python 独立实现的期望值比对
+    var expect = [
+      ['低压电力电缆-河北 包13', 2273.057664, detailText],
+      ['10kV电力电缆-河北 包48', 4608.436706, detailText],
+      ['1kV架空绝缘导线-冀北 包67', 1824.364659, detailText]
+    ];
+    expect.forEach(function (item) {
+      ok(detailText.indexOf(item[1].toFixed(6)) >= 0, item[0] + ' 基准价 = ' + item[1].toFixed(6));
+    });
+
+    ok(summaryText.indexOf('低压电力电缆-北京') >= 0, '汇总包含「低压电力电缆-北京」');
+    ok(d.querySelectorAll('#summaryBody tr').length === 18, '汇总 18 行', d.querySelectorAll('#summaryBody tr').length);
+    ok(detailText.indexOf('包1') >= 0 && detailText.indexOf('包88') >= 0, '分包明细已渲染');
+
+    // 导出（按物资类别拆成 5 个工作簿）
+    var downloads = [];
+    var blobs = [];
+    w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+    w.URL.revokeObjectURL = function () { };
+    w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+    var t2 = performance.now();
+    click($('exportAll'));
+    await sleep(4500);
+    ok(downloads.length === 5, '按物资类别导出 5 个文件', downloads.join('|'));
+    ['低压电力电缆', '10kV电力电缆', '10kV架空绝缘导线', '10kV1kV架空绝缘导线', '1kV架空绝缘导线'].forEach(function (cat) {
+      ok(downloads.some(function (n) { return n.indexOf(cat + '_') === 0; }), '包含物资类别「' + cat + '」的文件');
+    });
+    var toastText = $('toast').textContent;
+    ok(toastText.indexOf('5 个物资类别') >= 0, '导出提示为 5 个物资类别', toastText);
+
+    // 逐个打开导出的工作簿，确认每个文件只含本类物资
+    var expectSheets = {
+      '低压电力电缆': 15, '10kV电力电缆': 69, '10kV架空绝缘导线': 4,
+      '10kV1kV架空绝缘导线': 1, '1kV架空绝缘导线': 24
+    };
+    var seenCats = {};
+    var totalSheets = 0;
+    for (var bi = 0; bi < blobs.length; bi++) {
+      var wb = await w.XLSXLite.readWorkbook(new Uint8Array(await blobs[bi].arrayBuffer()));
+      var extra = 0;
+      ['包汇总', '关注厂家'].forEach(function (n) { if (wb.sheets.some(function (s) { return s.name === n; })) extra += 1; });
+      // 包汇总不再有「物资类别」列，改用文件名前缀判断所属类别
+      var matchedCat = '';
+      Object.keys(expectSheets).forEach(function (cat) {
+        if (!matchedCat && downloads[bi].indexOf(cat + '_') === 0) matchedCat = cat;
+      });
+      ok(!!matchedCat, '第 ' + (bi + 1) + ' 个工作簿按文件名归入物资类别', downloads[bi]);
+      ok(wb.sheets.every(function (s) { return s.name.indexOf('物资类别') < 0; }), '包汇总不再包含物资类别列');
+      if (matchedCat) seenCats[matchedCat] = wb.sheets.length - extra;
+      totalSheets += wb.sheets.length - extra;
+    }
+    ok(Object.keys(seenCats).length === 5, '5 个工作簿覆盖全部物资类别', Object.keys(seenCats).join(','));
+    Object.keys(expectSheets).forEach(function (cat) {
+      ok(seenCats[cat] === expectSheets[cat], cat + ' 含 ' + expectSheets[cat] + ' 个分包明细表', seenCats[cat]);
+    });
+    ok(totalSheets === 113, '分包明细表合计 113 张', totalSheets);
+    lines.push('      导出耗时约 ' + Math.round(performance.now() - t2) + ' ms');
+    lines.push('      汇总：导入 ' + Math.round(tImport) + ' ms，计算 ' + Math.round(tCalc) + ' ms');
+  } catch (e) {
+    fail++;
+    lines.push('FAIL  抛出异常: ' + (e && e.stack ? e.stack : e));
+  }
+
+  function finish() {
+    var head = (fail === 0 ? 'REAL:PASS ' : 'REAL:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+  finish();
+})();
+</script>
+</body>
+</html>

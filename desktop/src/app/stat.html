@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>中标结果统计 · 国网投标价格分析系统</title>
+<link rel="stylesheet" href="batch.css">
+<link rel="stylesheet" href="win.css">
+</head>
+<body class="b-wide">
+
+<header class="b-topbar">
+  <div class="b-topbar-inner">
+    <a class="b-brand" href="batch.html">
+      <span class="b-brand-mark">价</span>
+      <span><b>国网投标价格分析系统</b><small>BID PRICE WORKBENCH</small></span>
+    </a>
+    <nav class="b-nav">
+      <a href="batch.html">单标段计算</a>
+      <a href="multi.html">多标段计算</a>
+      <a href="win.html">中标结果比对</a>
+      <a class="active" href="stat.html">中标结果统计</a>
+    </nav>
+    <span class="b-top-note">本地离线运行 · 数据不上传</span>
+  </div>
+</header>
+
+<main class="b-container">
+
+  <section class="b-card">
+    <div class="b-card-head">
+      <div class="b-card-icon">📈</div>
+      <div>
+        <h2>中标结果统计</h2>
+        <p id="statHint">导入中标候选人公示 PDF（也支持 .xlsx / .csv），按厂家统计中标包数与中标总金额</p>
+      </div>
+      <div class="b-card-actions">
+        <button class="b-btn primary" type="button" id="statPick">选择中标结果文件</button>
+        <input type="file" id="statFile" accept=".pdf,.xlsx,.csv,.txt,.mhtml,.htm,.html" hidden>
+        <button class="b-btn" type="button" id="statClear">清空</button>
+        <button class="b-btn" type="button" id="statExport" disabled>导出 Excel</button>
+      </div>
+    </div>
+    <div class="b-statusline" id="statStatus">尚未导入文件</div>
+    <div class="w-meta" id="statMeta" hidden></div>
+
+    <div class="m-metrics" id="statMetrics" hidden>
+      <div class="m-metric"><span>中标包数</span><b id="mPkg">0</b></div>
+      <div class="m-metric"><span>中标厂家数</span><b id="mBidder">0</b></div>
+      <div class="m-metric"><span>中标总金额(万元)</span><b id="mAmount">0</b></div>
+    </div>
+
+    <div class="b-tablewrap" id="statWrap" hidden>
+      <table class="b-result-table">
+        <thead>
+          <tr>
+            <th class="num" style="width:64px">序号</th>
+            <th>中标候选人名称</th>
+            <th class="num" style="width:140px">中标包数</th>
+            <th class="num" style="width:200px">中标总金额(万元)</th>
+            <th class="num" style="width:140px">平均每包金额</th>
+          </tr>
+        </thead>
+        <tbody id="statBody2"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="b-toast" id="toast"></div>
+</main>
+
+<script src="xlsx-lite.js"></script>
+<script src="batch-engine.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
+<script src="vendor/pdf.min.js"></script>
+<script src="pdf-table.js"></script>
+<script src="stat.js"></script>
+</body>
+</html>

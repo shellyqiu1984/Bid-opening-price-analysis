@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>RWATCH:INIT</title>
+<style>body{font:12px monospace;margin:0}#wrap{display:flex}iframe{width:1100px;height:820px;border:1px solid #ccc}#out{padding:8px;white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="about:blank"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    for (var t = 0; t < (ms || 60000); t += 200) { if (fn()) return true; await sleep(200); }
+    return false;
+  }
+  function xhrBuffer(url) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(); x.open('GET', url, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); }; x.send();
+    });
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) { if (c) { pass++; lines.push('PASS  ' + n); } else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); } }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+
+  var frame = document.getElementById('app');
+
+  try {
+    // 1) 先在存储里写入关注列表（模拟"在另一个页面添加过"），再加载页面
+    try {
+      localStorage.clear();
+      localStorage.setItem('sgcc-watch/v1', JSON.stringify({ list: ['新阳光电缆'], only: false }));
+    } catch (e) { }
+    frame.src = '../sgcc-bid-analyzer/batch.html';
+    await new Promise(function (res) { frame.addEventListener('load', function () { setTimeout(res, 600); }); });
+
+    var w = frame.contentWindow, d = frame.contentDocument;
+    function $(id) { return d.getElementById(id); }
+    function click(n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+    function fire(n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+
+    var blobs = [], downloads = [];
+    w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+    w.URL.revokeObjectURL = function () { };
+    w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+    w.confirm = function () { return true; };
+
+    var chips = d.querySelectorAll('#watchChips .m-chip');
+    ok(chips.length === 1, '单表页自动读取到其他页面添加的关注厂家', chips.length);
+
+    mark('import');
+    var buf = await xhrBuffer('../.fixtures/1kv架空绝缘导线-新疆.xlsx');
+    var file = new w.File([new Uint8Array(buf)], '1kv架空绝缘导线-新疆.xlsx',
+      { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    var dt = new w.DataTransfer(); dt.items.add(file);
+    var input = $('fileInput'); input.files = dt.files;
+    fire(input, 'change');
+
+    var imported = await waitFor(function () { return $('rowCount').textContent === '3651 行'; }, 60000);
+    ok(imported, '导入新疆 3,651 行', $('rowCount').textContent);
+    if (!imported) return finish();
+
+    var firstPkg = d.querySelectorAll('#entryBody tr')[0].querySelector('[data-field="packageName"]').value;
+    ok(firstPkg === '包1', '录入表首行是包1（分标→包号排序）', firstPkg);
+    var pkgVals = Array.prototype.map.call(d.querySelectorAll('#entryBody tr'), function (tr) {
+      return tr.querySelector('[data-field="packageName"]').value;
+    });
+    ok(pkgVals.length === 30 && pkgVals.every(function (v) { return v === '包1'; }),
+      '第一页 30 行都属于包1（同一包的厂家排在一起）', pkgVals.slice(0, 3).join(','));
+
+    click($('calcBtn'));
+    await waitFor(function () { return $('resultsCard').hidden === false; }, 60000);
+    await sleep(300);
+
+    // 结果按包号排序：文件里原始顺序是 包6、包1、包2…，计算后应为 包1、包2、包3…
+    var pkgTitles = Array.prototype.map.call(d.querySelectorAll('#pkgList .b-pkg-title span'), function (n) { return n.textContent.trim(); });
+    var secTitles = Array.prototype.map.call(d.querySelectorAll('#pkgList .b-pkg-title b'), function (n) { return n.textContent.trim(); });
+    ok(secTitles[0] === '1kv架空绝缘导线-新疆', '没有分标列时用文件名作为分标名称', secTitles[0]);
+    ok(pkgTitles.length === 10, '共 10 个分包', pkgTitles.length);
+    ok(pkgTitles.slice(0, 4).join(',') === '包1,包2,包3,包4', '结果按包1、包2、包3…排序', pkgTitles.slice(0, 4).join(','));
+    ok(pkgTitles[9] === '包10', '包10 排在最后', pkgTitles[9]);
+
+    downloads.length = 0; blobs.length = 0;
+    click($('exportAll'));
+    await sleep(900);
+    ok(downloads.length === 1, '导出 1 个文件', downloads.join('|'));
+    ok(downloads[0].indexOf('1kv架空绝缘导线-新疆_') === 0, '文件名 = 分标名称_项目名称_时间', downloads[0]);
+
+    var raw = new TextDecoder('utf-8').decode(new Uint8Array(await blobs[0].arrayBuffer()));
+    var styled = raw.split('s="2"').length - 1;
+    ok(raw.indexOf('关注厂家') >= 0, '导出含「关注厂家」工作表');
+    ok(raw.indexOf('新阳光') >= 0, '导出内容含关注的厂家名');
+    ok(styled >= 10, '导出中有足够多的带底纹单元格', styled);
+    ok(raw.indexOf('FFFFF2CC') >= 0, '导出含黄色底纹定义');
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'RWATCH:PASS ' : 'RWATCH:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

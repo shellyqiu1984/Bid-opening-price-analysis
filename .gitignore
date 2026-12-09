@@ -1,0 +1,25 @@
+# 依赖与构建产物
+node_modules/
+desktop/dist/
+desktop/obj/
+desktop/bin/
+*.user
+*.suo
+
+# 测试临时产物
+tests/edge-profile/
+tests/last-run.html
+tests/last-run.html.err
+tests/.demo-*
+tests/.probe-*
+
+# 本地数据样例（体积大、含真实业务数据，不入库）
+.fixtures/
+*.xlsx
+*.pdf
+!docs/**/*.pdf
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store

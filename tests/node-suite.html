@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>NODE:INIT</title>
+<style>body{font:13px/1.6 Consolas,"Microsoft YaHei",monospace;padding:12px}</style>
+</head>
+<body>
+<pre id="out">running…</pre>
+<script src="../sgcc-bid-analyzer/batch-engine.js"></script>
+<script>
+  // 把原来的 tests/batch.test.mjs（29 项）搬进浏览器跑，无需安装 Node
+  var logs = [];
+  console.log = function () { logs.push(Array.prototype.slice.call(arguments).join(' ')); };
+  var process = { exit: function () { } };
+  var assert = {
+    ok: function (v, m) { if (!v) throw new Error(m || 'assert.ok 失败'); },
+    equal: function (a, b, m) { if (a !== b) throw new Error((m || '') + ' 期望 ' + b + '，实际 ' + a); },
+    notEqual: function (a, b, m) { if (a === b) throw new Error((m || '') + ' 不应相等：' + a); },
+    deepEqual: function (a, b, m) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error((m || '') + ' deepEqual 失败'); }
+  };
+</script>
+<script src="node-suite.js"></script>
+<script>
+  var summary = logs.filter(function (l) { return l.indexOf('结果：') >= 0; })[0] || '(无汇总行)';
+  summary = summary.replace(/\s+/g, ' ').trim();
+  var head = (summary.indexOf('0 失败') >= 0 ? 'NODE:PASS ' : 'NODE:FAIL ') + summary;
+  document.title = head;
+  logs.unshift(head);
+  document.getElementById('out').textContent = logs.join('\n');
+</script>
+</body>
+</html>
