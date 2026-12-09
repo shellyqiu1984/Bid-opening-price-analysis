@@ -266,6 +266,17 @@
     await sleep(400);
     ok(downloads.length === 1 && downloads[0].indexOf('多标段计算') === 0, '合并导出为 1 个文件', downloads.join('|'));
 
+    /* ---------- 超链接：包汇总 ↔ 明细 ---------- */
+    var mBuf = new Uint8Array(await blobs[blobs.length - 1].arrayBuffer());
+    var mRaw = new TextDecoder('utf-8').decode(mBuf);
+    var mWb = await w.XLSXLite.readWorkbook(mBuf);
+    var mOthers = mWb.sheets.filter(function (s) { return s.name !== '包汇总'; });
+    ok(mOthers.length > 0 && mOthers.every(function (s) {
+      var first = (s.rows || [])[0] || [];
+      return String(first[0] || '') === '🔙 返回包汇总';
+    }), '合并导出：明细表首行为「返回包汇总」', mOthers.map(function (s) { return s.name; }).join(','));
+    ok(mRaw.indexOf('location=') >= 0, '合并导出含超链接 location 属性', '');
+
     mark('preset');
     /* ---------- 参数方案保存/载入 ---------- */
     click($('savePreset'));

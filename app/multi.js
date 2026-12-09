@@ -1101,6 +1101,7 @@
     ];
     var firstParams = records.length ? records[0].params : null;
     var firstMM = firstParams ? E.methodMeta(firstParams.method) : null;
+    var sheetNameByIdx = {};
     var watchRows = firstParams ? [
       ['项目名称', state.meta.project || '未命名项目'],
       ['开标日期', state.meta.date || ''],
@@ -1153,13 +1154,42 @@
         });
 
         var pkgRowsOut = pkgSheet(r, p);
-        sheets.push({ name: exportSheetName(r.section, p.packageName, used), rows: pkgRowsOut, headerRow: findHeaderRow(pkgRowsOut, '序号'), freeze: 0, excelTable: true, centerCols: [0, 1, 5, 6, 7, 8], rowHeight: 20 });
+        var sname = exportSheetName(r.section, p.packageName, used);
+        sheetNameByIdx[idx] = sname;
+        sheets.push(withBackLink({ name: sname, rows: pkgRowsOut, headerRow: findHeaderRow(pkgRowsOut, '序号'), freeze: 0, excelTable: true, centerCols: [0, 1, 5, 6, 7, 8], rowHeight: 20 }));
       });
     });
     // 关注厂家两张表紧跟包汇总，方便打印
-    var head = [{ name: '包汇总', rows: summary, headerRow: findHeaderRow(summary, '序号'), centerCols: SUM_CENTER, rowHeight: 20 }];
-    if (watchRows.length > 1) head.push({ name: '关注厂家', rows: watchRows, headerRow: findHeaderRow(watchRows, '序号'), centerCols: WATCH_CENTER, rowHeight: 20 });
+    var hr = findHeaderRow(summary, '序号');
+    var summaryLinks = [];
+    Object.keys(sheetNameByIdx).forEach(function (k) {
+      var rowNo = hr + 2 + (Number(k) - 1);            // 表头下一行开始
+      summaryLinks.push({ ref: 'C' + rowNo, location: "'" + sheetNameByIdx[k] + "'!A1" });
+    });
+    var head = [{ name: '包汇总', rows: summary, headerRow: hr, centerCols: SUM_CENTER, rowHeight: 20, hyperlinks: summaryLinks }];
+    if (watchRows.length > 1) head.push(withBackLink({ name: '关注厂家', rows: watchRows, headerRow: findHeaderRow(watchRows, '序号'), centerCols: WATCH_CENTER, rowHeight: 20 }));
     return { bytes: X.writeWorkbook(head.concat(sheets)), count: idx };
+  }
+
+  /** 工作表名去重（多表导出时用） */
+  function uniqueSheetName(name, used) {
+    var base = String(name || 'Sheet').slice(0, 31);
+    var n = base, i = 2;
+    while (used[n]) { var tail = '_' + i; n = base.slice(0, 31 - tail.length) + tail; i += 1; }
+    used[n] = 1;
+    return n;
+  }
+
+  /** 在表格首行加「返回包汇总」链接 */
+  function withBackLink(sheet) {
+    var rows = sheet.rows || [];
+    var hr = sheet.headerRow;
+    sheet.rows = [['🔙 返回包汇总']].concat(rows);
+    if (typeof hr === 'number' && hr >= 0) sheet.headerRow = hr + 1;
+    sheet.hyperlinks = (sheet.hyperlinks || []).concat([
+      { ref: 'A1', location: "'包汇总'!A1", display: '🔙 返回包汇总' }
+    ]);
+    return sheet;
   }
 
   /** 按物资类别分别导出：一个物资一个工作簿 */

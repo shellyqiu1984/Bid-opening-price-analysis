@@ -394,6 +394,7 @@
   var CENTER_OFFSET = 2 + FILL_ORDER.length * 2;
   var LEFT_STYLE = CENTER_OFFSET * 2;
   var LEFT_WRAP_INDEX = LEFT_STYLE + 1;
+  var LINK_STYLE = LEFT_WRAP_INDEX + 1;
 
   function styleIndex(fillKey, bold, center) {
     var fi = fillIndex(fillKey);
@@ -411,11 +412,12 @@
     return null;
   }
 
-  function cellXml(value, ref, isHead, center, band, forceLeft, wrap) {
+  function cellXml(value, ref, isHead, center, band, forceLeft, wrap, link) {
     var fillKey = cellFill(value);
     var v = cellValue(value);
     var si;
-    if (forceLeft) si = wrap ? LEFT_WRAP_INDEX : LEFT_STYLE;
+    if (link) si = LINK_STYLE;
+    else if (forceLeft) si = wrap ? LEFT_WRAP_INDEX : LEFT_STYLE;
     else if (isHead) si = 1;
     else if (fillKey) si = styleIndex(fillKey, false, center);
     else if (band) si = styleIndex('band', false, center);
@@ -517,6 +519,10 @@
       }
     });
 
+    var links = sheet.hyperlinks || [];
+    var linkRefs = Object.create(null);
+    links.forEach(function (l) { if (l && l.ref) linkRefs[l.ref] = true; });
+
     var wrapRows = sheet.wrapRows || [];
     var rowHeights = sheet.rowHeights || {};
     var band = sheet.bandRows !== false && !merged;
@@ -531,7 +537,7 @@
       row.forEach(function (v, ci) {
         var ref = colName(ci) + (r + 1);
         var center = r >= headerRow && centerCols.indexOf(ci) >= 0;
-        rowXml += cellXml(v, ref, isHead, center, useBand, !!leftAnchors[ref], wrapRows.indexOf(r) >= 0);
+        rowXml += cellXml(v, ref, isHead, center, useBand, !!leftAnchors[ref], wrapRows.indexOf(r) >= 0, !!linkRefs[ref]);
       });
       rowXml += '</row>';
     });
@@ -541,6 +547,17 @@
         + merges.map(function (m) { return '<mergeCell ref="' + m + '"/>'; }).join('')
         + '</mergeCells>'
       : '';
+
+    var linkXml = '';
+    if (links.length) {
+      linkXml = '<hyperlinks>' + links.map(function (l) {
+        if (!l || !l.ref) return '';
+        var attrs = ' ref="' + l.ref + '"';
+        if (l.location) attrs += ' location="' + String(l.location).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"';
+        if (l.display) attrs += ' display="' + String(l.display).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"';
+        return '<hyperlink' + attrs + '/>';
+      }).join('') + '</hyperlinks>';
+    }
 
     var paneXml = freeze > 0
       ? '<pane ySplit="' + freeze + '" topLeftCell="A' + (freeze + 1) + '" activePane="bottomLeft" state="frozen"/>'
@@ -559,6 +576,7 @@
       + (colXml ? '<cols>' + colXml + '</cols>' : '')
       + '<sheetData>' + rowXml + '</sheetData>'
       + mergeXml
+      + linkXml
       + '<printOptions horizontalCentered="1"/>'
       + '<pageMargins left="0.3" right="0.3" top="0.45" bottom="0.45" header="0.3" footer="0.3"/>'
       + '<pageSetup paperSize="9" orientation="' + (landscape ? 'landscape' : 'portrait') + '"'
@@ -715,11 +733,16 @@
     xfTags += leftXf(0, false);
     xfTags += leftXf(0, true);
     var totalXfs = 2 + FILL_ORDER.length * 2 + 2 + FILL_ORDER.length * 2 + 2;
+    xfTags += '<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0"'
+      + ' applyFont="1" applyBorder="1" applyAlignment="1">'
+      + '<alignment horizontal="left" vertical="center"/></xf>';
+    totalXfs += 1;
     var styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-      + '<fonts count="3"><font><sz val="10.5"/><name val="微软雅黑"/></font>'
+      + '<fonts count="4"><font><sz val="10.5"/><name val="微软雅黑"/></font>'
       + '<font><b/><sz val="10.5"/><name val="微软雅黑"/></font>'
-      + '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="微软雅黑"/></font></fonts>'
+      + '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="微软雅黑"/></font>'
+      + '<font><sz val="10.5"/><color rgb="FF0563C1"/><u/><name val="微软雅黑"/></font></fonts>'
       + '<fills count="' + (3 + FILL_ORDER.length) + '">' + fillTags + '</fills>'
       + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>' + borderXml + '</borders>'
       + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'

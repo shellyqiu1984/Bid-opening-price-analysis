@@ -98,6 +98,18 @@
       var r = (sheet.rows || []).filter(function (x) { return x[0] === '序号'; })[0] || [];
       return r.map(function (v) { return String(v); });
     }
+    /* ---------- 超链接 ---------- */
+    var others = wbOut.sheets.filter(function (s) { return s.name !== '包汇总'; });
+    var backOk = others.every(function (s) {
+      var first = (s.rows || [])[0] || [];
+      return String(first[0] || '') === '🔙 返回包汇总';
+    });
+    ok(backOk, '除包汇总外每张表首行都是「返回包汇总」', others.map(function (s) { return s.name; }).join(','));
+    ok((rawText.match(/<hyperlink /g) || []).length >= 3, '导出文件含超链接节点', (rawText.match(/<hyperlink /g) || []).length);
+    ok(rawText.indexOf("location='包汇总'!A1") >= 0 || rawText.indexOf('location="\'包汇总\'!A1"') >= 0 ||
+       rawText.indexOf("'包汇总'!A1") >= 0, '明细表链接回包汇总', rawText.slice(0, 0));
+    ok(rawText.indexOf("'!A1") >= 0, '包汇总链接到明细表', rawText.slice(0, 0));
+
     ok(headOf(watchSheet).indexOf('最终得分') >= 0, '关注厂家表含最终得分列', headOf(watchSheet).join('|'));
     ok(headOf(watchSheet).indexOf('价格分(百分制)') >= 0, '关注厂家表价格分列已统一为「价格分(百分制)」', headOf(watchSheet).join('|'));
     var wHead = headOf(watchSheet);

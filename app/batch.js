@@ -1395,6 +1395,32 @@
     return (section.length > room ? section.slice(0, Math.max(1, room)) : section) + suffix;
   }
 
+  /** 工作表名去重 */
+  function uniqueSheetName(name, used) {
+    var base = String(name || 'Sheet').slice(0, 31);
+    var n = base, i = 2;
+    while (used[n]) {
+      var tail = '_' + i;
+      n = base.slice(0, 31 - tail.length) + tail;
+      i += 1;
+    }
+    used[n] = 1;
+    return n;
+  }
+
+  /** 在表格首行加「返回包汇总」链接 */
+  function withBackLink(sheet) {
+    var rows = sheet.rows || [];
+    var hr = sheet.headerRow;
+    var out = [['🔙 返回包汇总']].concat(rows);
+    sheet.rows = out;
+    if (typeof hr === 'number' && hr >= 0) sheet.headerRow = hr + 1;
+    sheet.hyperlinks = (sheet.hyperlinks || []).concat([
+      { ref: 'A1', location: "'包汇总'!A1", display: '🔙 返回包汇总' }
+    ]);
+    return sheet;
+  }
+
   function exportAllPackages() {
     if (!state.result || state.stale) {
       toast('请先完成计算并确保数据未变更', true);
@@ -1424,20 +1450,28 @@
         ]);
       });
 
-      var sheets = [{ name: '包汇总', rows: summary, headerRow: findHeaderRow(summary, '序号'), centerCols: SUM_CENTER, rowHeight: 20 }];
+      // 先定表名（去重），包汇总里按分包名称链接到对应明细表
+      var used = { '包汇总': 1, '关注厂家': 1 };
+      var names = result.packages.map(function (p) { return uniqueSheetName(exportSheetName(p), used); });
+      var summaryLinks = [];
+      result.packages.forEach(function (p, i) {
+        summaryLinks.push({ ref: 'C' + (summary.length - result.packages.length + i + 1), location: "'" + names[i] + "'!A1" });
+      });
+
+      var sheets = [{ name: '包汇总', rows: summary, headerRow: findHeaderRow(summary, '序号'), centerCols: SUM_CENTER, rowHeight: 20, hyperlinks: summaryLinks }];
 
       // 关注厂家两张表紧跟在包汇总后面，方便打印
       var watchAll = watchRows(result.packages);
-      if (watchAll.length > 1) sheets.push({ name: '关注厂家', rows: watchAll, headerRow: findHeaderRow(watchAll, '序号'), centerCols: WATCH_CENTER, rowHeight: 20 });
+      if (watchAll.length > 1) sheets.push(withBackLink({ name: '关注厂家', rows: watchAll, headerRow: findHeaderRow(watchAll, '序号'), centerCols: WATCH_CENTER, rowHeight: 20 }));
 
-      result.packages.forEach(function (p) {
+      result.packages.forEach(function (p, i) {
         var rows = detailRows(p);
-        sheets.push({
-          name: exportSheetName(p),
+        sheets.push(withBackLink({
+          name: names[i],
           rows: rows,
           headerRow: findHeaderRow(rows, '序号'),
           freeze: 0, excelTable: true, centerCols: [0, 1, 5, 6, 7, 8], rowHeight: 20
-        });
+        }));
       });
 
       var bytes = X.writeWorkbook(sheets);
