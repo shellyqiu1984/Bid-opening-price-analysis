@@ -67,7 +67,7 @@ cd tests
 
 ## 版本
 
-当前版本：**v1.43**　完整记录见 [CHANGELOG.md](CHANGELOG.md)
+完整记录见 [CHANGELOG.md](CHANGELOG.md)（v1.43 → v1.21）
 
 | 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
