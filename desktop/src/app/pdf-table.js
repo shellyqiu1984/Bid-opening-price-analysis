@@ -1,22 +1,32 @@
 (function (global) {
   'use strict';
 
-  /* ------------------------- PDF 表格还原 -------------------------
+  /* ------------------------- PDF 表格 / 文本还原 -------------------------
      支持多种中标候选人公示模板：
        · 有/无「分标编号」列
        · 有/无「排序」列
-       · 「分标名称」跨两行、「推荐中标候选人」跨两行
+       · 「分标名称」跨两行、「推荐中标候选人」跨两行、表头竖排折行（投标报/价（万/元）
        · 续页没有表头（沿用上一页的列位置）
+       · 表格行被分页截断：同一行的前/后几行文字在相邻两页，自动拼回
      输出：records = [{ code, section, pkg, bidder, price, rank }]
   ---------------------------------------------------------------- */
 
-  var HEAD_KEY = /分标名称|标段名称|包号|分包|中标候选|中标人|中标单位|投标报价|投标价格|报价|排序|名次|质量|交货期|资格能力|评标情况/;
   var NUM_RE = /^[\d,]+(\.\d+)?$/;
 
   function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ''); }
   function toNum(s) {
     var v = Number(String(s == null ? '' : s).replace(/[,，\s]/g, ''));
     return isFinite(v) ? v : NaN;
+  }
+  /** 「第一/第二/第三」或「1/2/3」统一成数字字符串 */
+  function normRank(text) {
+    var t = String(text == null ? '' : text);
+    var m = t.match(/第\s*([一二三四五六七八九十])\s*名?/);
+    if (m) {
+      var map = { '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9', '十': '10' };
+      return map[m[1]] || '';
+    }
+    return t.replace(/[^\d]/g, '');
   }
 
   function groupLines(its) {
@@ -30,6 +40,25 @@
     lines.forEach(function (l) { l.items.sort(function (a, b) { return a.x - b.x; }); });
     lines.sort(function (a, b) { return b.y - a.y; });
     return lines;
+  }
+
+  /** 同一行里紧挨着的文字片段合并成一个 run（如 "-10kV-" + "安"） */
+  function mergeRuns(its, pg) {
+    var lines = groupLines(its);
+    var out = [];
+    lines.forEach(function (line) {
+      var cur = null;
+      line.items.forEach(function (it) {
+        if (cur && it.x - (cur.x + cur.w) <= 1.5) {
+          cur.s += it.s;
+          cur.w = (it.x + it.w) - cur.x;
+        } else {
+          cur = { x: it.x, y: it.y, s: it.s, w: it.w, pg: pg };
+          out.push(cur);
+        }
+      });
+    });
+    return out;
   }
 
   /** 从页面文字里找表头（单元格可能跨行，用 y 窗口扫描），返回列模板 */
@@ -47,6 +76,15 @@
     if (!best) return null;
 
     var band = items.filter(function (o) { return Math.abs(o.y - best.y) <= 20; });
+    // 表头竖排折行向下再扩一点（元）/诺）/序 等短行）
+    var bottomTry = band.reduce(function (m, o) { return Math.min(m, o.y); }, best.y);
+    for (var ex = 0; ex < 3; ex++) {
+      var cand = items.filter(function (o) { return o.y < bottomTry - 1 && o.y >= bottomTry - 12; });
+      if (!cand.length) break;
+      if (cand.some(function (o) { return /\d/.test(o.s) || o.s.length > 8; })) break;
+      band = band.concat(cand);
+      bottomTry = cand.reduce(function (m, o) { return Math.min(m, o.y); }, bottomTry);
+    }
     var sorted = band.slice().sort(function (a, b) { return a.x - b.x; });
     var cols = [];
     sorted.forEach(function (it) {
@@ -67,8 +105,10 @@
       else if (roles.rank < 0 && /排序|名次|排名/.test(t)) roles.rank = idx;
     });
     if (roles.bidder < 0 || roles.price < 0) return null;
-    return { y: best.y, cols: cols, roles: roles };
+    var bottomY = band.reduce(function (m, o) { return Math.min(m, o.y); }, best.y);
+    return { y: best.y, bottomY: bottomY, cols: cols, roles: roles };
   }
+
   function colOf(tpl, x) {
     var best = -1, bd = 1e9;
     for (var c = 0; c < tpl.cols.length; c++) {
@@ -78,66 +118,136 @@
     return best;
   }
 
-  function scanPage(items, template) {
+  function rowText(items) {
+    return (items || []).slice()
+      .sort(function (a, b) {
+        return ((a.pg || 0) - (b.pg || 0)) || (b.y - a.y) || (a.x - b.x);
+      })
+      .map(function (o) { return o.s; })
+      .join('').trim();
+  }
+
+  function cellText(cells, roles, role) {
+    var idx = roles[role];
+    if (idx == null || idx < 0) return '';
+    return rowText(cells[idx]);
+  }
+
+  function isCompleteRow(cells, roles) {
+    return !!(cellText(cells, roles, 'section') && cellText(cells, roles, 'bidder') &&
+      isFinite(toNum(cellText(cells, roles, 'price'))));
+  }
+
+  function buildRecord(cells, roles) {
+    var bidder = cellText(cells, roles, 'bidder');
+    var price = toNum(cellText(cells, roles, 'price'));
+    var section = cellText(cells, roles, 'section');
+    var pkg = cellText(cells, roles, 'pkg');
+    if (pkg.indexOf('-') === 0) { section += '-'; pkg = pkg.replace(/^-\s*/, ''); }
+    if (!bidder || bidder.length < 4 || !/公司|厂|集团|中心|研究所|工作室|事业部/.test(bidder)) return null;
+    if (!isFinite(price) || price <= 0) return null;
+    if (!section) return null;
+    return {
+      code: cellText(cells, roles, 'code'),
+      section: section.replace(/-\s+/g, '-'),
+      pkg: pkg.replace(/\s+/g, ''),
+      bidder: bidder,
+      price: price,
+      rank: normRank(cellText(cells, roles, 'rank'))
+    };
+  }
+
+  function scanPage(items, template, pg) {
     var its = items.filter(function (i) { return i.str && i.str.trim(); })
-      .map(function (i) { return { x: i.transform[4], y: i.transform[5], s: i.str.trim() }; });
-    if (!its.length) return { template: template, records: [] };
+      .map(function (i) {
+        return { x: i.transform[4], y: i.transform[5], s: i.str.trim(), w: isFinite(i.width) ? i.width : 0, pg: pg || 1 };
+      });
+    var runs = mergeRuns(its, pg || 1);
+    if (!runs.length) return { template: template, rows: [] };
 
     var head = detectHeader(its);
     var tpl = head || template;
-    if (!tpl) return { template: null, records: [] };
+    if (!tpl) return { template: null, rows: [] };
 
-    var body = head ? its.filter(function (i) { return i.y < head.y - 18; }) : its.slice();
-    if (body.length < 4) return { template: tpl, records: [] };
+    var body = head ? runs.filter(function (i) { return i.y < head.bottomY - 6; }) : runs.slice();
+    if (body.length < 2) return { template: tpl, rows: [] };
 
-    // 每个项目归到最近的列
+    // 每个 run 归到最近的列
     var bucketsByCol = tpl.cols.map(function () { return []; });
     body.forEach(function (i) {
       var c = colOf(tpl, i.x);
       // 单独的连接符「-」归到分标名称列
-      if (tpl.roles.section >= 0 && /^[-—–]$/.test(i.s)) {
+      if (tpl.roles.section >= 0 && /^[-—–]$/.test(i.s) && (tpl.roles.pkg < 0 || i.x < tpl.cols[tpl.roles.pkg].x)) {
         c = tpl.roles.section;
       }
       if (c >= 0) bucketsByCol[c].push(i);
     });
 
-    // 价格列：优先用表头识别出的列，否则取数字最多的列
-    var priceCol = -1;
-    if (tpl.roles.price >= 0) {
-      var n = bucketsByCol[tpl.roles.price].filter(function (i) { return NUM_RE.test(i.s); }).length;
-      if (n >= 2) priceCol = tpl.roles.price;
+    // 行锚点：有「排序」列且能拿到每行一个数字时用它（行高不一致也稳）；否则用报价列数字
+    var anchorYs = [];
+    if (tpl.roles.rank >= 0) {
+      anchorYs = bucketsByCol[tpl.roles.rank]
+        .filter(function (i) { return /^\d+$/.test(i.s); })
+        .map(function (i) { return i.y; })
+        .sort(function (a, b) { return b - a; });
     }
-    if (priceCol < 0) {
-      var bestN = 0;
-      bucketsByCol.forEach(function (arr, idx) {
-        var n2 = arr.filter(function (i) { return NUM_RE.test(i.s); }).length;
-        if (n2 > bestN) { bestN = n2; priceCol = idx; }
+    var useAnchor = anchorYs.length >= 1;
+    var anchors = [];
+    if (useAnchor) {
+      anchorYs.forEach(function (y) {
+        if (!anchors.length || Math.abs(anchors[anchors.length - 1] - y) > 6) anchors.push(y);
       });
     }
-    if (priceCol < 0 || !bucketsByCol[priceCol]) return { template: tpl, records: [] };
-
-    var centers = bucketsByCol[priceCol]
-      .filter(function (i) { return NUM_RE.test(i.s); })
-      .map(function (i) { return i.y; })
-      .sort(function (a, b) { return b - a; });
     var merged = [];
-    var group = [];
-    function flushGroup() {
-      if (!group.length) return;
-      var sum = 0;
-      group.forEach(function (v) { sum += v; });
-      merged.push(sum / group.length);
-      group = [];
-    }
-    centers.forEach(function (y) {
-      if (!group.length || Math.abs(group[group.length - 1] - y) <= 18) { group.push(y); return; }
+    if (useAnchor) {
+      merged = anchors.slice();
+    } else {
+      var priceCol = -1, bestN = 0;
+      if (tpl.roles.price >= 0) {
+        var pn = bucketsByCol[tpl.roles.price].filter(function (i) { return NUM_RE.test(i.s.replace(/\s/g, '')); }).length;
+        if (pn >= 2) priceCol = tpl.roles.price;
+      }
+      if (priceCol < 0) {
+        bucketsByCol.forEach(function (arr, idx) {
+          var n2 = arr.filter(function (i) { return NUM_RE.test(i.s.replace(/\s/g, '')); }).length;
+          if (n2 > bestN) { bestN = n2; priceCol = idx; }
+        });
+      }
+      if (priceCol < 0 || !bucketsByCol[priceCol]) return { template: tpl, rows: [] };
+      var centers = bucketsByCol[priceCol]
+        .filter(function (i) { return NUM_RE.test(i.s.replace(/\s/g, '')); })
+        .map(function (i) { return i.y; })
+        .sort(function (a, b) { return b - a; });
+      var group = [];
+      function flushGroup() {
+        if (!group.length) return;
+        var sum = 0;
+        group.forEach(function (v) { sum += v; });
+        merged.push(sum / group.length);
+        group = [];
+      }
+      centers.forEach(function (y) {
+        if (!group.length || Math.abs(group[group.length - 1] - y) <= 18) { group.push(y); return; }
+        flushGroup();
+        group.push(y);
+      });
       flushGroup();
-      group.push(y);
-    });
-    flushGroup();
-    if (!merged.length) return { template: tpl, records: [] };
+    }
+    if (!merged.length) return { template: tpl, rows: [] };
 
-    var rows = merged.map(function (y) { return { y: y, cells: tpl.cols.map(function () { return []; }) }; });
+    // 行间距（锚点法：取相邻间距的中位数，作为行带半宽）
+    var bandHalf = 26;
+    if (useAnchor && merged.length >= 2) {
+      var gaps = [];
+      for (var gi = 1; gi < merged.length; gi++) gaps.push(Math.abs(merged[gi - 1] - merged[gi]));
+      gaps.sort(function (a, b) { return a - b; });
+      bandHalf = gaps[Math.floor(gaps.length / 2)] / 2;
+      if (bandHalf < 16) bandHalf = 16;
+    }
+    var rows = merged.map(function (y) {
+      return { y: y, pg: pg || 1, cells: tpl.cols.map(function () { return []; }) };
+    });
+    var assigned = new Set();
     body.forEach(function (i) {
       var c = colOf(tpl, i.x);
       if (tpl.roles.section >= 0 && /^[-—–]$/.test(i.s)) c = tpl.roles.section;
@@ -147,47 +257,80 @@
         var d = Math.abs(rows[k].y - i.y);
         if (d < bd) { bd = d; bi = k; }
       }
-      if (bi < 0 || bd > 26) return;
+      if (bi < 0 || bd > bandHalf) return;
       rows[bi].cells[c].push(i);
+      assigned.add(i);
     });
-
-    var records = [];
-    rows.forEach(function (b) {
-      function cell(role) {
-        var idx = tpl.roles[role];
-        if (idx == null || idx < 0) return '';
-        var arr = b.cells[idx] || [];
-        return arr.sort(function (a, c) { return (c.y - a.y) || (a.x - c.x); })
-          .map(function (o) { return o.s; }).join('').trim();
-      }
-      var bidder = cell('bidder');
-      var price = toNum(cell('price'));
-      var section = cell('section');
-      var pkg = cell('pkg');
-      if (pkg.indexOf('-') === 0) { section += '-'; pkg = pkg.replace(/^-\s*/, ''); }
-      if (!bidder || !isFinite(price) || price <= 0) return;
-      if (!section) return;
-      records.push({
-        code: cell('code'),
-        section: section.replace(/-\s+/g, '-'),
-        pkg: pkg.replace(/\s+/g, ''),
-        bidder: bidder,
-        price: price,
-        rank: normRank(cell('rank'))
+    var leftovers = [];
+    body.forEach(function (i) {
+      if (assigned.has(i)) return;
+      // 页首（表头下到第一行之间）的碎片：上一页被截断的续行，全部保留；
+      // 页尾只保留紧贴最后一行的碎片，正文说明文字丢弃
+      if (rows.length && i.y > rows[0].y) { leftovers.push(i); return; }
+      var nearest = 1e9;
+      for (var q = 0; q < rows.length; q++) nearest = Math.min(nearest, Math.abs(rows[q].y - i.y));
+      if (nearest <= 60) leftovers.push(i);
+    });
+    if (leftovers.length) {
+      var cells = tpl.cols.map(function () { return []; });
+      leftovers.forEach(function (i) {
+        var c = colOf(tpl, i.x);
+        if (c >= 0) cells[c].push(i);
       });
-    });
-    return { template: tpl, records: records };
-  }
-  /** 「第一/第二/第三」或「1/2/3」统一成数字字符串 */
-  function normRank(text) {
-    var t = String(text == null ? '' : text);
-    var m = t.match(/第\s*([一二三四五六七八九十])\s*名?/);
-    if (m) {
-      var map = { '一': '1', '二': '2', '三': '3', '四': '4', '五': '5', '六': '6', '七': '7', '八': '8', '九': '9', '十': '10' };
-      return map[m[1]] || '';
+      if (rows.length) {
+        var firstHas = rows[0].y;
+        var top = leftovers.some(function (i) { return i.y > firstHas + 10; });
+        var frag = { y: firstHas, pg: pg || 1, cells: cells };
+        if (top) { frag._top = true; rows.unshift(frag); }
+        else { frag._bottom = true; rows.push(frag); }
+      } else {
+        rows.push({ y: 0, pg: pg || 1, cells: cells, _top: true, _bottom: true });
+      }
     }
-    var d = t.replace(/[^\d]/g, '');
-    return d;
+    if (head) {
+      rows.forEach(function (r) {
+        if (r.y > head.bottomY - 26) r._cont = true;   // 紧贴表头下的行：上一页被截断的续行
+      });
+    }
+    rows.forEach(function (r) { r._complete = isCompleteRow(r.cells, tpl.roles); });
+    return { template: tpl, rows: rows };
+  }
+
+  function mergeCells(target, src) {
+    src.forEach(function (arr, ci) {
+      if (arr && arr.length && target[ci]) target[ci] = target[ci].concat(arr);
+    });
+  }
+
+  /** 分页截断的行：无排序/不完整的碎片行合并到相邻的完整行 */
+  function stitchRows(rows, roles) {
+    var hasRankCol = roles && roles.rank >= 0;
+    var out = rows.slice();
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (var i = 0; i < out.length; i++) {
+        var r = out[i];
+        if (r._cont) {
+          var pv = out[i - 1];
+          if (pv) { mergeCells(pv.cells, r.cells); out.splice(i, 1); changed = true; break; }
+        }
+        if (r._complete && (!hasRankCol || cellText(r.cells, roles, 'rank'))) continue;
+        var prev = out[i - 1], next = out[i + 1];
+        var preferPrev = !r._bottom || r._top;
+        var order = preferPrev ? [[prev, 1], [next, 2]] : [[next, 2], [prev, 1]];
+        var done = false;
+        for (var oi = 0; oi < order.length; oi++) {
+          var nb = order[oi][0];
+          if (!nb || !nb._complete) continue;
+          mergeCells(nb.cells, r.cells);
+          out.splice(i, 1);
+          changed = true; done = true; break;
+        }
+        if (done) break;
+      }
+    }
+    return out;
   }
 
   function pageLines(items) {
@@ -204,7 +347,9 @@
     if (!global.pdfjsLib) return Promise.reject(new Error('PDF 组件未加载'));
     var task = global.pdfjsLib.getDocument({ data: new Uint8Array(buf) });
     return task.promise.then(function (doc) {
-      var records = [], lines = [];
+      var allRows = [];
+      var roles = null;
+      var lines = [];
       var tpl = null;
       var chain = Promise.resolve();
       var nums = [];
@@ -213,15 +358,24 @@
         chain = chain.then(function () {
           return doc.getPage(p).then(function (page) {
             return page.getTextContent().then(function (tc) {
-              var res = scanPage(tc.items, tpl);
+              var res = scanPage(tc.items, tpl, p);
               tpl = res.template || tpl;
-              res.records.forEach(function (r) { records.push(r); });
+              if (res.template) roles = res.template.roles;
+              res.rows.forEach(function (r) { allRows.push(r); });
               pageLines(tc.items).forEach(function (s) { lines.push(s); });
             });
           });
         });
       });
       return chain.then(function () {
+        var rows = stitchRows(allRows, roles);
+        var records = [];
+        rows.forEach(function (row) {
+          if (!roles) return;
+          var rec = buildRecord(row.cells, roles);
+          if (rec) records.push(rec);
+        });
+        // 去重：同 分标+包+投标人，保留报价更完整（位数更长）的一条
         var seen = {}, uniq = [];
         records.forEach(function (r) {
           var k = r.section + '|' + r.pkg + '|' + r.bidder;
@@ -230,7 +384,8 @@
             if (String(r.price).length > String(prev.price).length) uniq[seen[k]] = r;
             return;
           }
-          seen[k] = uniq.length; uniq.push(r);
+          seen[k] = uniq.length;
+          uniq.push(r);
         });
         records = uniq;
         return {
@@ -245,6 +400,8 @@
   function readPdfTables(buf) { return readAll(buf).then(function (res) { return res.rows; }); }
   function readPdfLines(buf) { return readAll(buf).then(function (res) { return res.lines; }); }
 
-  global.PdfTable = { read: readPdfTables, lines: readPdfLines, readAll: readAll, records: readAll,
-    _debug: { detectHeader: detectHeader, scanPage: scanPage } };
+  global.PdfTable = {
+    read: readPdfTables, lines: readPdfLines, readAll: readAll, records: readAll,
+    _debug: { detectHeader: detectHeader, scanPage: scanPage, stitchRows: stitchRows, buildRecord: buildRecord }
+  };
 })(window);
