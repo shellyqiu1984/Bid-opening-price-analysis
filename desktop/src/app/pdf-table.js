@@ -46,7 +46,7 @@
     }
     if (!best) return null;
 
-    var band = items.filter(function (o) { return Math.abs(o.y - best.y) <= 14; });
+    var band = items.filter(function (o) { return Math.abs(o.y - best.y) <= 20; });
     var sorted = band.slice().sort(function (a, b) { return a.x - b.x; });
     var cols = [];
     sorted.forEach(function (it) {
@@ -121,9 +121,20 @@
       .map(function (i) { return i.y; })
       .sort(function (a, b) { return b - a; });
     var merged = [];
+    var group = [];
+    function flushGroup() {
+      if (!group.length) return;
+      var sum = 0;
+      group.forEach(function (v) { sum += v; });
+      merged.push(sum / group.length);
+      group = [];
+    }
     centers.forEach(function (y) {
-      if (!merged.length || Math.abs(merged[merged.length - 1] - y) > 18) merged.push(y);
+      if (!group.length || Math.abs(group[group.length - 1] - y) <= 18) { group.push(y); return; }
+      flushGroup();
+      group.push(y);
     });
+    flushGroup();
     if (!merged.length) return { template: tpl, records: [] };
 
     var rows = merged.map(function (y) { return { y: y, cells: tpl.cols.map(function () { return []; }) }; });
@@ -136,7 +147,7 @@
         var d = Math.abs(rows[k].y - i.y);
         if (d < bd) { bd = d; bi = k; }
       }
-      if (bi < 0 || bd > 20) return;
+      if (bi < 0 || bd > 26) return;
       rows[bi].cells[c].push(i);
     });
 
