@@ -760,12 +760,15 @@
       var all = [];
       var skipped = 0;
       var names = [];
+      var valueSuffix = '';
       wb.sheets.forEach(function (sheet) {
         var ex = extractRows(sheet.rows);
         if (ex.rows.length) {
           all = all.concat(ex.rows);
           skipped += ex.skipped;
           names.push(sheet.name);
+          valueSuffix = ex.valueNote || '';
+          if (!valueSuffix && ex.valueFrom) valueSuffix = '（数值取自「' + ex.valueFrom + '」列）';
         }
       });
       if (!all.length) throw new Error('未识别到有效数据，请确认包含：分标、分包、投标人、' + (isRate() ? '折扣率' : '投标价格'));
@@ -774,9 +777,9 @@
         rows: all,
         skipped: skipped,
         projectName: detectProjectName(wb.sheets),
-        info: names.length > 1
+        info: (names.length > 1
           ? names.length + ' 个工作表（' + names.join('、') + '）'
-          : '工作表「' + (names[0] || '') + '」'
+          : '工作表「' + (names[0] || '') + '」') + valueSuffix
       };
     }
     if (/\.(mhtml|mht|html?)$/.test(name)) {
@@ -787,14 +790,18 @@
       return {
         rows: exHtml.rows,
         skipped: exHtml.skipped,
-        info: '网页表格（' + (tableRows.length - 1) + ' 行）',
+        info: '网页表格（' + (tableRows.length - 1) + ' 行）' +
+          (exHtml.valueNote || (exHtml.valueFrom ? '（数值取自「' + exHtml.valueFrom + '」列）' : '')),
         projectName: ''
       };
     }
     if (/\.(csv|txt)$/.test(name)) {
       var text = decodeText(await file.arrayBuffer());
       var ex2 = extractRows(X.parseDelimited(text));
-      return { rows: ex2.rows, skipped: ex2.skipped, info: 'CSV 文本', projectName: '' };
+      return {
+        rows: ex2.rows, skipped: ex2.skipped, projectName: '',
+        info: 'CSV 文本' + (ex2.valueNote || (ex2.valueFrom ? '（数值取自「' + ex2.valueFrom + '」列）' : ''))
+      };
     }
     if (/\.xls$/.test(name)) throw new Error('暂不支持旧版 .xls，请在 Excel 中另存为 .xlsx 后再导入');
     throw new Error('仅支持 .xlsx / .csv / .mhtml 网页文件');
@@ -908,6 +915,35 @@
       start = 0;
     }
 
+    // 选「数值列」：折扣率法用「折扣率」，金额法用「投标报价/投标价格」；
+    // 若该列为空或全是「/」，自动回退到另一列（如浙江省公司只给折扣率、投标价格填 /）
+    function countNumeric(col) {
+      var n = 0;
+      for (var k = start; k < rows.length; k++) {
+        var v = parsePrice((rows[k] || [])[col]);
+        if (isFinite(v) && v > 0) n += 1;
+      }
+      return n;
+    }
+    var rateCol = map.rate;
+    var priceCol = map.price;
+    var wantRate = isRate();
+    var chosenCol = -1;
+    if (wantRate) {
+      if (rateCol !== undefined && countNumeric(rateCol) > 0) chosenCol = rateCol;
+      else if (priceCol !== undefined && countNumeric(priceCol) > 0) chosenCol = priceCol;
+    } else {
+      if (priceCol !== undefined && countNumeric(priceCol) > 0) chosenCol = priceCol;
+      else if (rateCol !== undefined && countNumeric(rateCol) > 0) chosenCol = rateCol;
+    }
+    if (chosenCol >= 0) map.price = chosenCol;
+    var valueFrom = chosenCol === rateCol ? '折扣率' : (chosenCol === priceCol ? '投标价格' : '');
+    var valueNote = '';
+    if (chosenCol >= 0) {
+      if (!wantRate && chosenCol === rateCol) valueNote = '（投标价格列为空，已按折扣率计算）';
+      else if (wantRate && chosenCol === priceCol) valueNote = '（折扣率列为空，已按投标价格计算）';
+    }
+
     var out = [];
     var skipped = 0;
     var lastSection = '';
@@ -940,7 +976,7 @@
       }
     }
 
-    return { rows: out, skipped: skipped };
+    return { rows: out, skipped: skipped, valueFrom: valueFrom, valueNote: valueNote };
   }
 
   /* ------------------------- 计算 ------------------------- */
