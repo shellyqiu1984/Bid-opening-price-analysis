@@ -215,8 +215,15 @@
   }
 
   function recordStat(rec) {
+    var mm = meta(rec.params.method);
+    var lim = mm.rate ? rec.params.rateCap : rec.params.cap;
     var valid = 0;
-    rec.rows.forEach(function (r) { if (isFinite(r.price) && r.price > 0) valid += 1; });
+    rec.rows.forEach(function (r) {
+      var v = mm.rate ? (isFinite(r.rate) ? r.rate : r.price) : (isFinite(r.amount) ? r.amount : r.price);
+      if (!isFinite(v) || v <= 0) return;
+      if (lim > 0 && v > lim + 1e-9) return;      // 超最高限价/最高折扣率不计入有效
+      valid += 1;
+    });
     return { total: rec.rows.length, valid: valid, invalid: rec.rows.length - valid, pkgs: recordPkgs(rec).length };
   }
 
@@ -525,7 +532,7 @@
         + '<td>' + formula + '</td>'
         + '<td class="num">' + n1Cell + '</td>'
         + '<td class="num">' + n2Cell + '</td>'
-        + '<td class="num"><input type="number" step="0.01" data-id="' + rec.id + '" data-field="cap" value="' + rec.params.cap + '"></td>'
+        + '<td class="num"><input type="number" step="0.01" data-id="' + rec.id + '" data-field="' + (meta(rec.params.method).rate ? 'rateCap' : 'cap') + '" value="' + (meta(rec.params.method).rate ? rec.params.rateCap : rec.params.cap) + '"></td>'
         + '<td><button class="m-linkbtn" type="button" data-caps="' + rec.id + '">' + (capCount ? capCount + ' 个已设' : '填写') + '</button></td>'
         + '<td><span class="m-status ' + statusCls + '">' + statusText + '</span></td>'
         + '<td class="m-op"><button class="m-linkbtn" type="button" data-edit="' + rec.id + '">参数</button>'
@@ -569,7 +576,7 @@
       var next = makeParams(newMethod);
       // 尽量保留可复用的同名字段
       Object.keys(next).forEach(function (k) {
-        if (k !== 'method' && old[k] !== undefined && /^(w1|w2|n1|n2|cap|weight|abnormalFactor|round2)$/.test(k)) {
+        if (k !== 'method' && old[k] !== undefined && /^(w1|w2|n1|n2|cap|rateCap|weight|abnormalFactor|round2)$/.test(k)) {
           next[k] = old[k];
         }
       });
