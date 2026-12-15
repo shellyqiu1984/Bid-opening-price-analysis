@@ -69,7 +69,7 @@
 
     /* ---------- 4 份不同模板的中标公示 PDF ---------- */
     mark('pdf4');
-    var others = ['中标_东北.pdf', '中标_华北.pdf', '中标_华中川渝.pdf', '中标_西北.pdf'];
+    var others = ['中标_东北.pdf', '中标_华北.pdf', '中标_华中川渝.pdf', '中标_西北.pdf', '中标_document.pdf'];
     for (var oi = 0; oi < others.length; oi++) {
       var ob = await xhrBuffer('../.fixtures/' + others[oi]);
       var odt = new w.DataTransfer();
