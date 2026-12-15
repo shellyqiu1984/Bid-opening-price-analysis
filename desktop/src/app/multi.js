@@ -315,6 +315,11 @@
       start = 0;
     }
 
+    // 折扣率列 / 价格列分开记，计算时按方法取
+    var rateCol = map.rate;
+    var priceCol = map.price;
+    var onlyRate = (rateCol !== undefined && priceCol === rateCol);
+
     // 没有分标列时（如“序号/包号/名称/金额”），用文件名做分标名称
     var fileSection = String(fileName || '').replace(/\.(xlsx|xlsm|xls)$/i, '').trim();
     var hasSectionCol = map.section !== undefined && map.section !== null;
@@ -343,8 +348,12 @@
       section = section || fileSection || sheet.name || '未分标';
       pkg = pkg || '未分包';
 
+      var amountVal = (!onlyRate && priceCol !== undefined) ? parsePriceCell(row[priceCol]) : NaN;
+      var rateVal = rateCol !== undefined ? parsePriceCell(row[rateCol]) : NaN;
+      var rowPrice = isFinite(amountVal) ? amountVal : (isFinite(rateVal) ? rateVal : parsePriceCell(rawPrice));
+
       if (!groups.has(section)) groups.set(section, []);
-      groups.get(section).push({ pkg: pkg, bidder: bidder, price: parsePriceCell(rawPrice), raw: rawPrice });
+      groups.get(section).push({ pkg: pkg, bidder: bidder, price: rowPrice, amount: amountVal, rate: rateVal, raw: rawPrice });
     }
 
     var out = [];
@@ -770,7 +779,11 @@
         if (mm.rate) params.rateCap = perPkgCap; else params.cap = perPkgCap;
       }
       var rows = list.map(function (r) {
-        return { bidder: r.bidder, price: r.price, section: rec.section, packageName: pkgName };
+        var v = mm.rate
+          ? (isFinite(r.rate) ? r.rate : r.amount)
+          : (isFinite(r.amount) ? r.amount : r.rate);
+        if (!isFinite(v)) v = r.price;
+        return { bidder: r.bidder, price: v, section: rec.section, packageName: pkgName };
       });
       var pkgResult = E.computePackage(rows, params, { section: rec.section, packageName: pkgName });
       pkgResult.capUsed = mm.rate ? params.rateCap : params.cap;
