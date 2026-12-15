@@ -76,9 +76,13 @@
       odt.items.add(new w.File([new Uint8Array(ob)], others[oi], { type: 'application/pdf' }));
       var oinp = $('statFile'); oinp.files = odt.files;
       oinp.dispatchEvent(new w.Event('change', { bubbles: true }));
-      var gotO = await waitFor(function () { return d.querySelectorAll('#statBody2 tr').length > 3; }, 180000);
+      var gotO = await waitFor(function () { return $('statStatus').textContent.indexOf('已导入') >= 0 && $('statStatus').textContent.indexOf(others[oi]) >= 0; }, 180000);
       var cnt = d.querySelectorAll('#statBody2 tr').length;
       ok(gotO && cnt > 8, others[oi] + ' 可识别', cnt);
+      if (others[oi] === '中标_document.pdf') {
+        ok($('mPkg').textContent === '368', '华东公示解析出 368 个包', $('mPkg').textContent);
+        ok($('mBidder').textContent === '154', '华东公示解析出 154 家中标厂家', $('mBidder').textContent);
+      }
     }
 
     // 恢复成西北样例，便于后面的导出断言
