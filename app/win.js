@@ -140,25 +140,7 @@
 
   /* ------------------------- 项目名称 / 招标编号 ------------------------- */
   function parseProjectInfo(lines, fileName) {
-    var text = (lines || []).join('\n');
-    var m = text.match(/招标编号[:：]?\s*([A-Za-z0-9\u4e00-\u9fa5\-\/\.]+)/);
-    var code = m ? m[1].replace(/[）)]+$/, '') : '';
-    var project = '';
-    var pubIdx = -1;
-    for (var i = 0; i < lines.length; i++) {
-      if (/推荐的中标候选人公示|中标候选人公示/.test(lines[i])) { pubIdx = i; break; }
-    }
-    var start = -1;
-    var end = pubIdx >= 0 ? pubIdx : Math.min(lines.length, 12);
-    for (var j = end - 1; j >= 0; j--) {
-      if (lines[j].indexOf('国家电网有限公司') >= 0) { start = j; break; }
-      if (end - j > 8) break;
-    }
-    if (start >= 0) {
-      project = lines.slice(start, end).join('').replace(/推荐的中标候选人公示/g, '').replace(/\s+/g, '').trim();
-    }
-    if (!project) project = String(fileName || '').replace(/\.[^.]+$/, '');
-    return { project: project, code: code };
+    return P.parseProjectInfo(lines, fileName);
   }
 
   /* ------------------------- 开标分析表解析 ------------------------- */

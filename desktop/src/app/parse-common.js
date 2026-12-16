@@ -223,6 +223,70 @@
     return String(first.v);
   }
 
+  /**
+   * 从 PDF 提取的文本行里识别项目名称与招标编号。
+   * 公示顶部通常是“项目名称标题块 + 推荐的中标候选人(名单/原因)公示”，
+   * 正文又会重复项目名称并接上“的评标工作已经结束……”。
+   * 优先取标题块，并在标题/正文分界处截断；标题缺失时用正文兜底。
+   * @param {string[]} lines PDF 文本行
+   * @param {string} [fileName] 无法识别时的回退名称
+   */
+  function parseProjectInfo(lines, fileName) {
+    lines = lines || [];
+    var text = lines.join('\n');
+    var m = text.match(/招标编号[:：]?\s*([A-Za-z0-9\u4e00-\u9fa5\-\/\.]+)/);
+    var code = m ? m[1].replace(/[）)]+$/, '') : '';
+
+    var HEADING_RE = /推荐的?中标候选人(?:名单|及否决原因)?公示|中标候选人(?:名单|及否决原因)?公示/;
+
+    function findStartBefore(idx) {
+      for (var j = idx; j >= 0; j--) {
+        if (String(lines[j]).indexOf('国家电网有限公司') >= 0) return j;
+      }
+      return -1;
+    }
+
+    function cutAtEnd(s) {
+      // 项目名称后紧跟公示标题或说明正文，取最早的分界，避免把公告全文带进来。
+      var boundary = s.length;
+      var titleAt = s.search(/推荐的?中标候选人|中标候选人/);
+      if (titleAt >= 0 && titleAt < boundary) boundary = titleAt;
+      var workAt = s.search(/的?(?:评标|评审)工作/);
+      if (workAt >= 0 && workAt < boundary) boundary = workAt;
+      return s.slice(0, boundary);
+    }
+
+    var project = '';
+    var titleIdx = -1;
+    for (var i = 0; i < lines.length; i++) {
+      if (HEADING_RE.test(String(lines[i]))) { titleIdx = i; break; }
+    }
+    if (titleIdx >= 0) {
+      var start = findStartBefore(titleIdx);
+      if (start >= 0) project = cutAtEnd(lines.slice(start, titleIdx + 1).join(''));
+    }
+    if (!project) {
+      var workIdx = -1;
+      for (var k = 0; k < lines.length; k++) {
+        if (/的?(?:评标|评审)工作/.test(String(lines[k]))) { workIdx = k; break; }
+      }
+      if (workIdx >= 0) {
+        var start2 = findStartBefore(workIdx);
+        if (start2 >= 0) project = cutAtEnd(lines.slice(start2, workIdx + 1).join(''));
+      }
+    }
+    if (!project) {
+      var start3 = -1;
+      for (var s = 0; s < lines.length; s++) {
+        if (String(lines[s]).indexOf('国家电网有限公司') >= 0) { start3 = s; break; }
+      }
+      if (start3 >= 0) project = cutAtEnd(lines.slice(start3, Math.min(lines.length, start3 + 12)).join(''));
+    }
+    project = project.replace(/\s+/g, '').replace(/[，。；;、]+$/, '').trim();
+    if (!project) project = String(fileName || '').replace(/\.[^.]+$/, '');
+    return { project: project, code: code };
+  }
+
   return {
     parsePrice: parsePrice,
     headerUnit: headerUnit,
@@ -233,6 +297,7 @@
     normText: normText,
     rankNumber: rankNumber,
     summarizeBasePrices: summarizeBasePrices,
+    parseProjectInfo: parseProjectInfo,
     round: round
   };
 });
