@@ -3,8 +3,9 @@
 
   var E = window.BatchEngine;
   var X = window.XLSXLite;
-  if (!E || !X) {
-    document.body.insertAdjacentHTML('beforeend', '<div style="padding:30px">脚本加载失败，请确认 batch-engine.js 与 xlsx-lite.js 文件完整。</div>');
+  var P = window.ParseCommon;
+  if (!E || !X || !P) {
+    document.body.insertAdjacentHTML('beforeend', '<div style="padding:30px">脚本加载失败，请确认 batch-engine.js、xlsx-lite.js 与 parse-common.js 文件完整。</div>');
     return;
   }
 
@@ -229,6 +230,7 @@
   }
 
   function isRate() { return meta().rate; }
+  function isYuan() { return meta().unit === '元'; }
   function unitText() { return meta().unit; }
   function priceLabel() {
     var mm = meta();
@@ -616,7 +618,7 @@
         + '<td><input class="b-cell" data-id="' + esc(r.id) + '" data-field="section" value="' + esc(r.section) + '" placeholder="分标名称" aria-label="分标名称"></td>'
         + '<td><input class="b-cell" data-id="' + esc(r.id) + '" data-field="packageName" value="' + esc(r.packageName) + '" placeholder="分包名称" aria-label="分包名称"></td>'
         + '<td><input class="b-cell bidder" data-id="' + esc(r.id) + '" data-field="bidder" value="' + esc(r.bidder) + '" placeholder="投标人名称" aria-label="投标人名称"></td>'
-        + '<td><input class="b-cell num" data-id="' + esc(r.id) + '" data-field="price" value="' + esc(r.price) + '" placeholder="' + (isRate() ? '如 0.75' : '数字或不开标') + '" inputmode="decimal" aria-label="' + (isRate() ? '折扣率' : '投标价格') + '"></td>'
+        + '<td><input class="b-cell num" data-id="' + esc(r.id) + '" data-field="price" value="' + esc(r.price) + '" placeholder="' + (isRate() ? '如 98.5 或 98.5%' : '数字或不开标') + '" inputmode="decimal" aria-label="' + (isRate() ? '折扣率' : '投标价格') + '"></td>'
         + '<td class="b-op"><button class="b-row-del" type="button" data-del="' + esc(r.id) + '" title="删除" aria-label="删除该行">×</button></td>'
         + '</tr>';
     }).join('');
@@ -717,6 +719,12 @@
 
   async function handleFile(file) {
     if (!file) return;
+    // 软提示：本地不限行数，但超大文件仍可能拖慢/卡死浏览器；不直接拒绝，只让用户确认
+    if (file.size > 150 * 1024 * 1024 &&
+      !confirm('「' + file.name + '」约 ' + (file.size / 1048576).toFixed(1) + ' MB，解析可能较慢并占用大量内存，是否继续？')) {
+      el.fileInput.value = '';
+      return;
+    }
     try {
       var parsed = await parseFile(file);
       if (!parsed.rows.length) throw new Error('未识别到有效数据，请确认包含：分标、分包、投标人、' + (isRate() ? '折扣率' : '投标价格'));
@@ -735,8 +743,16 @@
         $('pProject').value = parsed.projectName;
       }
       el.resultsCard.hidden = true;
+      var skipText = '';
+      if (parsed.skipped) {
+        skipText = ' · 跳过 ' + parsed.skipped + ' 行';
+        var reasons = [];
+        if (parsed.invalidPrice) reasons.push('报价无效 ' + parsed.invalidPrice);
+        if (parsed.invalidBidder) reasons.push('投标人为空 ' + parsed.invalidBidder);
+        if (reasons.length) skipText += '（' + reasons.join('，') + '）';
+      }
       el.importStatus.textContent = '已导入 ' + parsed.rows.length + ' 行 · ' + parsed.info +
-        (parsed.skipped ? ' · 跳过 ' + parsed.skipped + ' 行' : '');
+        skipText;
       el.calcBtn.textContent = '开始计算';
       renderEntry();
       refreshBidderList();
@@ -755,31 +771,47 @@
   async function parseFile(file) {
     importFileName = file.name;
     var name = file.name.toLowerCase();
-    if (/\.xlsx$/.test(name)) {
-      var wb = await X.readWorkbook(await file.arrayBuffer());
+    if (/\.(xlsx|xls)$/.test(name)) {
+      var buf = await file.arrayBuffer();
+      var wb = /\.xls$/.test(name) ? await X.readXlsWorkbook(buf) : await X.readWorkbook(buf);
       var all = [];
       var skipped = 0;
+      var invalidPrice = 0;
+      var invalidBidder = 0;
       var names = [];
       var valueSuffix = '';
+      var priceHeader = '';
       wb.sheets.forEach(function (sheet) {
-        var ex = extractRows(sheet.rows);
+        var ex = extractRows(sheet.rows || [], sheet.pct || null);
         if (ex.rows.length) {
           all = all.concat(ex.rows);
           skipped += ex.skipped;
+          invalidPrice += ex.invalidPrice || 0;
+          invalidBidder += ex.invalidBidder || 0;
           names.push(sheet.name);
-          valueSuffix = ex.valueNote || '';
-          if (!valueSuffix && ex.valueFrom) valueSuffix = '（数值取自「' + ex.valueFrom + '」列）';
+          if (ex.valueNote) valueSuffix = ex.valueNote;
+          else if (!valueSuffix && ex.valueFrom) valueSuffix = '（数值取自「' + ex.valueFrom + '」列）';
+          if (!priceHeader && ex.priceHeader) priceHeader = ex.priceHeader;
         }
       });
-      if (!all.length) throw new Error('未识别到有效数据，请确认包含：分标、分包、投标人、' + (isRate() ? '折扣率' : '投标价格'));
+      if (!all.length) {
+        if (skipped) {
+          throw new Error('未识别到有效报价：跳过 ' + skipped + ' 行（报价无效 ' + invalidPrice +
+            '，投标人为空 ' + invalidBidder + '），请检查报价列表头与数值格式');
+        }
+        throw new Error('未识别到有效数据，请确认包含：分标、分包、投标人、' + (isRate() ? '折扣率' : '投标价格'));
+      }
       if (MAX_ROWS && all.length > MAX_ROWS) throw new Error('单次最多导入 ' + MAX_ROWS + ' 行');
       return {
         rows: all,
         skipped: skipped,
+        invalidPrice: invalidPrice,
+        invalidBidder: invalidBidder,
         projectName: detectProjectName(wb.sheets),
         info: (names.length > 1
           ? names.length + ' 个工作表（' + names.join('、') + '）'
-          : '工作表「' + (names[0] || '') + '」') + valueSuffix
+          : '工作表「' + (names[0] || '') + '」') + valueSuffix +
+          (priceHeader ? ' · 报价列「' + priceHeader + '」' : '')
       };
     }
     if (/\.(mhtml|mht|html?)$/.test(name)) {
@@ -790,8 +822,11 @@
       return {
         rows: exHtml.rows,
         skipped: exHtml.skipped,
+        invalidPrice: exHtml.invalidPrice,
+        invalidBidder: exHtml.invalidBidder,
         info: '网页表格（' + (tableRows.length - 1) + ' 行）' +
-          (exHtml.valueNote || (exHtml.valueFrom ? '（数值取自「' + exHtml.valueFrom + '」列）' : '')),
+          (exHtml.valueNote || (exHtml.valueFrom ? '（数值取自「' + exHtml.valueFrom + '」列）' : '')) +
+          (exHtml.priceHeader ? ' · 报价列「' + exHtml.priceHeader + '」' : ''),
         projectName: ''
       };
     }
@@ -799,12 +834,13 @@
       var text = decodeText(await file.arrayBuffer());
       var ex2 = extractRows(X.parseDelimited(text));
       return {
-        rows: ex2.rows, skipped: ex2.skipped, projectName: '',
-        info: 'CSV 文本' + (ex2.valueNote || (ex2.valueFrom ? '（数值取自「' + ex2.valueFrom + '」列）' : ''))
+        rows: ex2.rows, skipped: ex2.skipped, invalidPrice: ex2.invalidPrice, invalidBidder: ex2.invalidBidder,
+        projectName: '',
+        info: 'CSV 文本' + (ex2.valueNote || (ex2.valueFrom ? '（数值取自「' + ex2.valueFrom + '」列）' : '')) +
+          (ex2.priceHeader ? ' · 报价列「' + ex2.priceHeader + '」' : '')
       };
     }
-    if (/\.xls$/.test(name)) throw new Error('暂不支持旧版 .xls，请在 Excel 中另存为 .xlsx 后再导入');
-    throw new Error('仅支持 .xlsx / .csv / .mhtml 网页文件');
+    throw new Error('仅支持 .xlsx / .xls / .csv / .txt / .mhtml / .html 网页文件');
   }
 
   function detectProjectName(sheets) {
@@ -834,75 +870,12 @@
     return text;
   }
 
-  function classifyHeader(value) {
-    var s = String(value == null ? '' : value).replace(/\s+/g, '');
-    if (!s) return '';
-    // 编号类最先判，否则「分标编号」会抢走「分标名称」
-    if (/分标编号|标段编号|标包编号|采购编号|招标编号|项目编号/.test(s)) return 'sectionCode';
-    // 分包要最先判，否则「分包名称」会被当成投标人
-    if (/分包|包号|标包|包名称/.test(s)) return 'packageName';
-    if (/分标|标段/.test(s)) return 'section';
-    if (/^(投标人|供应商|投标单位|厂家|厂商|公司|单位)?名称$/.test(s)) return 'bidder';
-    if (/投标人|供应商|投标单位|厂家名称|生产厂家|厂商|公司名称|单位名称|制造商/.test(s)) return 'bidder';
-    if (/投标价格|投标报价|评标价|报价|价格|金额|总价/.test(s)) return 'price';
-    if (/折扣率|折扣|费率/.test(s)) return 'rate';
-    return '';
-  }
+  function findHeader(rows) { return P.findHeader(rows, 20); }
+  function guessColumns(rows) { return P.guessColumns(rows); }
 
-  /** 无表头时的列推断：数字列当报价、最长中文列当投标人、含“包”的列当分包、首列当分标 */
-  function guessColumns(rows) {
-    for (var i = 0; i < Math.min(5, rows.length); i++) {
-      var row = rows[i] || [];
-      if (row.length < 3) continue;
-      var priceCol = -1, bidderCol = -1, bidderLen = 0;
-      for (var c = 0; c < row.length; c++) {
-        var raw = row[c];
-        var s = String(raw == null ? '' : raw).trim();
-        if (!s) continue;
-        if (priceCol < 0 && typeof raw === 'number' && isFinite(raw) && raw > 0) priceCol = c;
-        else if (priceCol < 0 && /^\d[\d.,]*$/.test(s) && E.num(s) > 0) priceCol = c;
-        if (s.length > bidderLen && /[\u4e00-\u9fa5]/.test(s)) { bidderLen = s.length; bidderCol = c; }
-      }
-      if (priceCol < 0 || bidderCol < 0 || bidderCol === priceCol) continue;
-      var pkgCol = -1;
-      for (var k = 1; k < row.length; k++) {
-        if (k === bidderCol || k === priceCol) continue;
-        if (/包|标段/.test(String(row[k] == null ? '' : row[k]))) { pkgCol = k; break; }
-      }
-      if (pkgCol < 0 && row.length >= 4) pkgCol = 1;
-      return { index: i, map: { section: 0, packageName: pkgCol, bidder: bidderCol, price: priceCol }, score: 2 };
-    }
-    return { index: -1, map: null, score: 0 };
-  }
+  function parsePrice(value, opts) { return P.parsePrice(value, opts); }
 
-  function findHeader(rows) {
-    var best = { index: -1, map: null, score: 0 };
-    var limit = Math.min(20, rows.length);
-    for (var i = 0; i < limit; i++) {
-      var map = {};
-      var score = 0;
-      (rows[i] || []).forEach(function (cell, ci) {
-        var key = classifyHeader(cell);
-        if (key && map[key] === undefined) {
-          map[key] = ci;
-          score += 1;
-        }
-      });
-      if (map.price === undefined && map.rate !== undefined) map.price = map.rate;
-      if (map.bidder !== undefined && map.price !== undefined && score > best.score) {
-        best = { index: i, map: map, score: score };
-      }
-    }
-    return best;
-  }
-
-  function parsePrice(value) {
-    if (value == null) return NaN;
-    var s = String(value).replace(/万元|元|￥|¥|[（）()]/g, '').replace(/\s+/g, '');
-    return E.num(s);
-  }
-
-  function extractRows(rows) {
+  function extractRows(rows, pct) {
     var header = findHeader(rows);
     if (header.index < 0) header = guessColumns(rows);
     var map;
@@ -914,20 +887,30 @@
       map = { section: 0, packageName: 1, bidder: 2, price: 3 };
       start = 0;
     }
+    var headerRow = header.index >= 0 ? (rows[header.index] || []) : [];
+    var wantRate = isRate();
+    var yuanMethod = isYuan();
+    function priceOptsFor(col, rowIndex) {
+      return {
+        isDiscount: wantRate,
+        isYuan: yuanMethod,
+        unit: P.headerUnit(headerRow[col]),
+        percent: !!(pct && pct[rowIndex] && pct[rowIndex][col])
+      };
+    }
 
     // 选「数值列」：折扣率法用「折扣率」，金额法用「投标报价/投标价格」；
     // 若该列为空或全是「/」，自动回退到另一列（如浙江省公司只给折扣率、投标价格填 /）
     function countNumeric(col) {
       var n = 0;
       for (var k = start; k < rows.length; k++) {
-        var v = parsePrice((rows[k] || [])[col]);
+        var v = parsePrice((rows[k] || [])[col], priceOptsFor(col, k));
         if (isFinite(v) && v > 0) n += 1;
       }
       return n;
     }
     var rateCol = map.rate;
     var priceCol = map.price;
-    var wantRate = isRate();
     var chosenCol = -1;
     if (wantRate) {
       if (rateCol !== undefined && countNumeric(rateCol) > 0) chosenCol = rateCol;
@@ -946,6 +929,8 @@
 
     var out = [];
     var skipped = 0;
+    var invalidPrice = 0;
+    var invalidBidder = 0;
     var lastSection = '';
     var lastPkg = '';
 
@@ -960,9 +945,9 @@
       var priceRaw = row[map.price];
 
       if (!bidder && (priceRaw == null || priceRaw === '')) continue;
-      if (!bidder || /^(投标人|供应商)/.test(bidder)) { skipped += 1; continue; }
-      var price = parsePrice(priceRaw);
-      if (!isFinite(price) || price <= 0) { skipped += 1; continue; }
+      if (!bidder || /^(投标人|供应商)/.test(bidder)) { skipped += 1; invalidBidder += 1; continue; }
+      var price = parsePrice(priceRaw, priceOptsFor(map.price, i));
+      if (!isFinite(price) || price <= 0) { skipped += 1; invalidPrice += 1; continue; }
 
       if (!section && lastSection) section = lastSection;
       if (!pkg && lastPkg) pkg = lastPkg;
@@ -976,7 +961,11 @@
       }
     }
 
-    return { rows: out, skipped: skipped, valueFrom: valueFrom, valueNote: valueNote };
+    return {
+      rows: out, skipped: skipped, invalidPrice: invalidPrice, invalidBidder: invalidBidder,
+      valueFrom: valueFrom, valueNote: valueNote,
+      priceHeader: headerRow[map.price] != null ? String(headerRow[map.price]).trim() : ''
+    };
   }
 
   /* ------------------------- 计算 ------------------------- */
@@ -997,7 +986,17 @@
 
     setTimeout(function () {
       try {
-        var result = E.analyzeAll(state.rows, params);
+        var mmCalc = E.methodMeta(params.method);
+        // 手工录入的报价仍可能是字符串：在此按当前方法统一解析（元/万元/万、全角数字等）。
+        // 导入时已经转成数字的行保持原值，避免折扣率小数被二次放大。
+        var rowsForCalc = state.rows.map(function (r) {
+          var price = r.price;
+          if (typeof price === 'string') {
+            price = P.parsePrice(price, { isDiscount: mmCalc.rate, isYuan: mmCalc.unit === '元' });
+          }
+          return { id: r.id, section: r.section, packageName: r.packageName, bidder: r.bidder, price: price };
+        });
+        var result = E.analyzeAll(rowsForCalc, params);
         if (!result.packages.length) throw new Error('没有可计算的标包');
         state.result = result;
         state.stale = false;
@@ -1362,6 +1361,9 @@
       ['开标日期', state.projectDate || ''],
       ['评分方法', mm.name],
       ['浮动说明', E.describeC(p)],
+      ['基准价', P.summarizeBasePrices((packages || []).map(function (pkg) {
+        return { base: pkg.base, baseOk: pkg.baseOk, rate: mm.rate };
+      }))],
       [mm.weightPoints ? '价格权值' : '价格权重', p.weight + (mm.weightPoints ? ' 分' : '%')],
       ['最高限值', mm.rate ? '最高折扣率 ' + p.rateCap + '%' : '最高投标价 ' + p.cap + ' ' + unit],
       [],
@@ -1376,9 +1378,11 @@
         var term = state.watch.filter(function (w) {
           return normName(r.bidder).indexOf(normName(w)) >= 0;
         })[0] || r.bidder;
+        var linePrice = (mm.rate && r.price != null && r.price !== '') ? String(r.price) + '%' : r.price;
+        var lineBase = pkg.baseOk ? E.round(pkg.base, 6) + (mm.rate ? '%' : '') : '';
         var line = [
           idx, term, pkg.section, pkg.packageName, r.bidder,
-          r.price, pkg.baseOk ? E.round(pkg.base, 6) : '',
+          linePrice, lineBase,
           r.dev == null ? '' : E.round(r.dev * 100, 2),
           r.valid ? r.priceScore : '',
           r.valid ? r.finalScore : '',
@@ -1481,7 +1485,7 @@
         var winName = p.winner ? p.winner.bidder : '';
         summary.push([
           i + 1, p.section, p.packageName, p.count, p.validCount, p.effectiveCount,
-          p.baseOk ? E.round(p.base, 6) : '', p.winner ? p.winner.finalScore : '',
+          p.baseOk ? E.round(p.base, 6) + (rate ? '%' : '') : '', p.winner ? p.winner.finalScore : '',
           matchesWatch(winName) ? { v: winName, fill: 'yellow' } : winName
         ]);
       });

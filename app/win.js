@@ -3,6 +3,12 @@
 
   var E = window.BatchEngine;
   var X = window.XLSXLite;
+  var P = window.ParseCommon;
+  if (!E || !X || !P) {
+    document.body.insertAdjacentHTML('beforeend',
+      '<div style="padding:30px">脚本加载失败，请确认 batch-engine.js、xlsx-lite.js 与 parse-common.js 文件完整。</div>');
+    return;
+  }
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -71,6 +77,7 @@
     if (/推荐的中标候选人|中标候选人|中标人|中标单位|中标厂家|中标供应商|投标人名称|投标人/.test(t)) return 'bidder';
     if (/分包|包号|标包/.test(t)) return 'pkg';
     if (/排序|名次|排名/.test(t)) return 'rank';
+    if (/分配金额|分配价|实际中标|实际金额|中标金额/.test(t)) return 'alloc';
     if (/投标报价|投标价格|中标价|中标金额|报价|价格|金额/.test(t)) return 'price';
     if (/分标名称|标段名称|分标|标段/.test(t)) return 'section';
     return '';
@@ -82,6 +89,7 @@
         var k = kindOf(cell);
         if (k && map[k] === undefined) map[k] = ci;
       });
+      if (map.price === undefined && map.alloc !== undefined) map.price = map.alloc;
       if (map.bidder !== undefined && map.price !== undefined) return { index: i, map: map };
     }
     return { index: -1, map: {} };
@@ -89,10 +97,13 @@
   function parseWinRows(rows) {
     var h = findWinHeader(rows);
     var out = [];
+    var headerRow = h.index >= 0 ? (rows[h.index] || []) : [];
+    var priceUnit = (h.index >= 0 && h.map && h.map.price !== undefined)
+      ? P.headerUnit(headerRow[h.map.price]) : '';
     if (h.index < 0) {
       rows.forEach(function (r) {
         if (!r || r.length < 6) return;
-        var price = E.num(String(r[5] == null ? '' : r[5]).replace(/,/g, ''));
+        var price = P.parsePrice(r[5], {});
         var bidder = String(r[3] == null ? '' : r[3]).trim();
         if (!bidder || !isFinite(price) || price <= 0) return;
         out.push({ code: r[0], section: r[1], pkg: r[2], bidder: bidder, price: price, rank: String(r[4] == null ? '' : r[4]).trim() });
@@ -100,16 +111,25 @@
       return out;
     }
     var m = h.map;
+    var lastSection = '';
+    var lastPkg = '';
     for (var i = h.index + 1; i < rows.length; i++) {
       var r = rows[i] || [];
       var bidder = String(r[m.bidder] == null ? '' : r[m.bidder]).trim();
-      var price = E.num(String(r[m.price] == null ? '' : r[m.price]).replace(/,/g, ''));
+      var price = P.parsePrice(r[m.price], { unit: priceUnit });
       if (!bidder || /^(中标|推荐|投标人|供应商|合计)/.test(bidder)) continue;
       if (!isFinite(price) || price <= 0) continue;
+      var section = m.section !== undefined ? String(r[m.section] == null ? '' : r[m.section]).trim() : '';
+      var pkg = m.pkg !== undefined ? String(r[m.pkg] == null ? '' : r[m.pkg]).trim() : '';
+      // 中标清单常把分标/分包做成合并单元格，Excel 读出来只有首行有值，向下沿用
+      if (!section && lastSection) section = lastSection;
+      if (!pkg && lastPkg) pkg = lastPkg;
+      if (section) lastSection = section;
+      if (pkg) lastPkg = pkg;
       out.push({
         code: m.code !== undefined ? String(r[m.code] == null ? '' : r[m.code]).trim() : '',
-        section: m.section !== undefined ? String(r[m.section] == null ? '' : r[m.section]).trim() : '',
-        pkg: m.pkg !== undefined ? String(r[m.pkg] == null ? '' : r[m.pkg]).trim() : '',
+        section: section,
+        pkg: pkg,
         bidder: bidder,
         price: price,
         rank: m.rank !== undefined ? String(r[m.rank] == null ? '' : r[m.rank]).trim() : ''
@@ -162,6 +182,7 @@
       var cSeq = col(/^序号$/);
       var cPrice = col(/报价|投标价格|价格/);
       if (cBid < 0 || (cRank < 0 && cSeq < 0)) return;
+      var priceUnit = cPrice >= 0 ? P.headerUnit(head[cPrice]) : '';
 
       // 信息块：任意位置的「标签 | 值」对
       var section = '', pkgName = '', base = NaN, validCount = NaN;
@@ -172,7 +193,7 @@
           var val = row[c + 1];
           if (/^分标名称$/.test(lab)) section = String(val == null ? '' : val).trim();
           else if (/^分包名称$/.test(lab)) pkgName = String(val == null ? '' : val).trim();
-          else if (/^基准价/.test(lab)) base = E.num(String(val == null ? '' : val).replace(/,/g, ''));
+          else if (/^基准价/.test(lab)) base = P.parsePrice(val, { unit: priceUnit });
           else if (/^有效投标人数$/.test(lab)) validCount = E.num(String(val == null ? '' : val));
         }
       }
@@ -190,7 +211,7 @@
         if (!bidder) continue;
         var rankCell = cRank >= 0 ? line[cRank] : line[cSeq];
         var rank = String(rankCell == null ? '' : rankCell).replace(/[^\d]/g, '');
-        var price = cPrice >= 0 ? E.num(String(line[cPrice] == null ? '' : line[cPrice]).replace(/,/g, '')) : NaN;
+        var price = cPrice >= 0 ? P.parsePrice(line[cPrice], { unit: priceUnit }) : NaN;
         prows.push({ bidder: bidder, rank: rank ? Number(rank) : null, price: price, valid: !!rank });
       }
       if (!prows.length) return;
@@ -213,9 +234,11 @@
         return PdfTable.readAll(buf).then(function (res) { return { rows: res.rows, lines: res.lines, records: res.records }; });
       });
     }
-    if (/\.xlsx$/.test(name)) {
+    if (/\.(xlsx|xls)$/.test(name)) {
       return file.arrayBuffer().then(function (buf) {
-        return X.readWorkbook(new Uint8Array(buf)).then(function (wb) {
+        var input = new Uint8Array(buf);
+        var read = /\.xls$/.test(name) ? X.readXlsWorkbook(input) : X.readWorkbook(input);
+        return read.then(function (wb) {
           var rows = [];
           (wb.sheets || []).forEach(function (s) { rows = rows.concat(s.rows || []); });
           return { rows: rows };
@@ -228,7 +251,7 @@
     if (/\.(mhtml|mht|html?)$/.test(name)) {
       return file.arrayBuffer().then(function (buf) { return { rows: X.readTableFile(new Uint8Array(buf), name) }; });
     }
-    return Promise.reject(new Error('仅支持 .pdf / .xlsx / .csv / .mhtml'));
+    return Promise.reject(new Error('仅支持 .pdf / .xlsx / .xls / .csv / .mhtml'));
   }
 
   /* ------------------------- 导入 ------------------------- */
@@ -259,11 +282,12 @@
     list.forEach(function (file) {
       chain = chain.then(function () {
         return file.arrayBuffer().then(function (buf) {
-          return X.readWorkbook(new Uint8Array(buf));
+          var input = new Uint8Array(buf);
+          return /\.xls$/i.test(file.name || '') ? X.readXlsWorkbook(input) : X.readWorkbook(input);
         }).then(function (wb) {
           var pkgs = parseAnalysisSheets(wb.sheets || []);
           if (!pkgs.length) return;
-          var prefix = String(file.name || '').replace(/\.xlsx$/i, '').split('_')[0];
+          var prefix = String(file.name || '').replace(/\.(xlsx|xls)$/i, '').split('_')[0];
           pkgs.forEach(function (p) {
             p.category = prefix || categoryOf(p.section);
             p.source = file.name;
@@ -305,9 +329,25 @@
   /* ------------------------- 比对 ------------------------- */
   function run() {
     if (!state.win.length || !state.analysis.length) { toast('请先导入两个文件'); return; }
-    var winMap = {};
+    // 同一包可能导入多行中标候选人（排序 1/2/3），取排名最靠前的一条作为实际中标
+    var winBuckets = {};
     state.win.forEach(function (w) {
-      winMap[norm(w.section) + '|' + pkgKey(w.pkg)] = w;
+      var k = norm(w.section) + '|' + pkgKey(w.pkg);
+      (winBuckets[k] = winBuckets[k] || []).push(w);
+    });
+    var winMap = {};
+    Object.keys(winBuckets).forEach(function (k) {
+      var list = winBuckets[k];
+      var best = list[0];
+      var bestRank = P.rankNumber(best.rank);
+      for (var i = 1; i < list.length; i++) {
+        var rk = P.rankNumber(list[i].rank);
+        if (rk && (!bestRank || rk < bestRank)) {
+          best = list[i];
+          bestRank = rk;
+        }
+      }
+      winMap[k] = best;
     });
 
     var pkgRows = [], watchRows = [];

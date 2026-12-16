@@ -3,6 +3,12 @@
 
   var E = window.BatchEngine;
   var X = window.XLSXLite;
+  var P = window.ParseCommon;
+  if (!E || !X || !P) {
+    document.body.insertAdjacentHTML('beforeend',
+      '<div style="padding:30px">脚本加载失败，请确认 batch-engine.js、xlsx-lite.js 与 parse-common.js 文件完整。</div>');
+    return;
+  }
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -33,6 +39,7 @@
     if (/推荐的中标候选人|中标候选人|中标人|中标单位|中标厂家|中标供应商|投标人名称|投标人/.test(t)) return 'bidder';
     if (/分包|包号|标包/.test(t)) return 'pkg';
     if (/排序|名次|排名/.test(t)) return 'rank';
+    if (/分配金额|分配价|实际中标|实际金额|中标金额/.test(t)) return 'alloc';
     if (/投标报价|投标价格|中标价|中标金额|报价|价格|金额/.test(t)) return 'price';
     if (/分标名称|标段名称|分标|标段/.test(t)) return 'section';
     return '';
@@ -45,6 +52,7 @@
         var k = kindOf(cell);
         if (k && map[k] === undefined) map[k] = ci;
       });
+      if (map.price === undefined && map.alloc !== undefined) map.price = map.alloc;
       if (map.bidder !== undefined && map.price !== undefined) return { index: i, map: map };
     }
     return { index: -1, map: {} };
@@ -53,11 +61,14 @@
   function parseWinners(rows) {
     var h = findHeader(rows);
     var out = [];
+    var headerRow = h.index >= 0 ? (rows[h.index] || []) : [];
+    var priceUnit = h.map && h.map.price !== undefined ? P.headerUnit(headerRow[h.map.price]) : '';
+    var allocUnit = h.map && h.map.alloc !== undefined ? P.headerUnit(headerRow[h.map.alloc]) : '';
     if (h.index < 0) {
       // 无表头：按 PDF 固定列序「编号/名称/包号/候选人/排序/报价」
       rows.forEach(function (r) {
         if (!r || r.length < 6) return;
-        var price = E.num(String(r[5] == null ? '' : r[5]).replace(/,/g, ''));
+        var price = P.parsePrice(r[5], {});
         var bidder = String(r[3] == null ? '' : r[3]).trim();
         if (!bidder || !isFinite(price) || price <= 0) return;
         out.push({ code: r[0], section: r[1], pkg: r[2], bidder: bidder, price: price, rank: String(r[4] == null ? '' : r[4]).trim() });
@@ -65,18 +76,28 @@
       return out;
     }
     var m = h.map;
+    var lastSection = '';
+    var lastPkg = '';
     for (var i = h.index + 1; i < rows.length; i++) {
       var r = rows[i] || [];
       var bidder = String(r[m.bidder] == null ? '' : r[m.bidder]).trim();
-      var price = E.num(String(r[m.price] == null ? '' : r[m.price]).replace(/,/g, ''));
+      var price = P.parsePrice(r[m.price], { unit: priceUnit });
       if (!bidder || /^(中标|推荐|投标人|供应商|合计)/.test(bidder)) continue;
       if (!isFinite(price) || price <= 0) continue;
+      var section = m.section !== undefined ? String(r[m.section] == null ? '' : r[m.section]).trim() : '';
+      var pkg = m.pkg !== undefined ? String(r[m.pkg] == null ? '' : r[m.pkg]).trim() : '';
+      if (!section && lastSection) section = lastSection;
+      if (!pkg && lastPkg) pkg = lastPkg;
+      if (section) lastSection = section;
+      if (pkg) lastPkg = pkg;
+      var alloc = m.alloc !== undefined ? P.parsePrice(r[m.alloc], { unit: allocUnit }) : NaN;
       out.push({
         code: m.code !== undefined ? String(r[m.code] == null ? '' : r[m.code]).trim() : '',
-        section: m.section !== undefined ? String(r[m.section] == null ? '' : r[m.section]).trim() : '',
-        pkg: m.pkg !== undefined ? String(r[m.pkg] == null ? '' : r[m.pkg]).trim() : '',
+        section: section,
+        pkg: pkg,
         bidder: bidder,
         price: price,
+        alloc: isFinite(alloc) && alloc > 0 ? alloc : null,
         rank: m.rank !== undefined ? String(r[m.rank] == null ? '' : r[m.rank]).trim() : ''
       });
     }
@@ -91,9 +112,11 @@
         return window.PdfTable.readAll(buf).then(function (res) { return { rows: res.rows, lines: res.lines, records: res.records }; });
       });
     }
-    if (/\.xlsx$/.test(name)) {
+    if (/\.(xlsx|xls)$/.test(name)) {
       return file.arrayBuffer().then(function (buf) {
-        return X.readWorkbook(new Uint8Array(buf)).then(function (wb) {
+        var input = new Uint8Array(buf);
+        var read = /\.xls$/.test(name) ? X.readXlsWorkbook(input) : X.readWorkbook(input);
+        return read.then(function (wb) {
           var rows = [];
           (wb.sheets || []).forEach(function (s) { rows = rows.concat(s.rows || []); });
           return rows;
@@ -106,7 +129,7 @@
     if (/\.(mhtml|mht|html?)$/.test(name)) {
       return file.arrayBuffer().then(function (buf) { return X.readTableFile(new Uint8Array(buf), name); });
     }
-    return Promise.reject(new Error('仅支持 .pdf / .xlsx / .csv / .mhtml'));
+    return Promise.reject(new Error('仅支持 .pdf / .xlsx / .xls / .csv / .mhtml'));
   }
 
   /* ------------------------- 项目名称 / 招标编号 ------------------------- */
@@ -140,14 +163,15 @@
   function buildStat(list) {
     var map = {};
     list.forEach(function (w) {
-      var rk = String(w.rank == null ? '' : w.rank).replace(/[^\d]/g, '');
-      if (rk && Number(rk) > 1) return;      // 只统计第 1 名（实际中标）
+      var rk = P.rankNumber(w.rank);
+      if (rk && rk > 1) return;              // 只统计第 1 名（实际中标）
       var key = String(w.bidder || '').trim();
       if (!key) return;
       var s = map[key];
       if (!s) { s = { name: key, count: 0, amount: 0, pkgs: [] }; map[key] = s; }
       s.count += 1;
-      s.amount += Number(w.price) || 0;
+      // 中标清单带「分配金额」时按分配金额统计；否则用投标报价
+      s.amount += Number(isFinite(w.alloc) && w.alloc > 0 ? w.alloc : w.price) || 0;
       s.pkgs.push((w.section ? w.section + ' ' : '') + (w.pkg || ''));
     });
     return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
@@ -196,7 +220,18 @@
       renderMeta();
       var secs = {};
       list.forEach(function (w) { if (w.section) secs[w.section] = 1; });
-      $('statStatus').textContent = '已导入 ' + list.length + ' 个包 · ' + Object.keys(secs).length + ' 个分标 · ' + file.name;
+      var pkgSet = {};
+      list.forEach(function (w) {
+        if (w.rank && P.rankNumber(w.rank) > 1) return;
+        pkgSet[(w.section || '') + '|' + (w.pkg || '')] = 1;
+      });
+      var pkgCount = Object.keys(pkgSet).length || list.length;
+      var allocCount = list.filter(function (w) {
+        var rk = w.rank ? P.rankNumber(w.rank) : 0;
+        return (!rk || rk <= 1) && w.alloc != null && w.alloc > 0;
+      }).length;
+      $('statStatus').textContent = '已导入 ' + list.length + ' 条 · ' + pkgCount + ' 个包 · ' +
+        Object.keys(secs).length + ' 个分标' + (allocCount ? ' · ' + allocCount + ' 条使用分配金额' : '') + ' · ' + file.name;
       $('statExport').disabled = false;
       render();
       toast('已统计 ' + state.stat.length + ' 家中标厂家');

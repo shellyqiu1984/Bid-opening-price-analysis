@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PARSE:INIT</title>
+<style>
+  body { font: 12px/1.55 Consolas, "Microsoft YaHei", monospace; margin: 0; }
+  #wrap { display: flex; }
+  iframe { width: 1180px; height: 900px; border: 1px solid #ccc; }
+  #out { padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="about:blank"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    var limit = ms || 60000;
+    for (var t = 0; t < limit; t += 200) { if (fn()) return true; await sleep(200); }
+    return false;
+  }
+  function xhrBuffer(url) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(); x.open('GET', url, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); }; x.send();
+    });
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) {
+    if (c) { pass++; lines.push('PASS  ' + n); }
+    else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+
+  var frame = document.getElementById('app');
+  async function load(src) {
+    await new Promise(function (res) {
+      frame.addEventListener('load', function () { setTimeout(res, 600); }, { once: true });
+      frame.src = src;
+    });
+    return { w: frame.contentWindow, d: frame.contentDocument };
+  }
+  function click(w, n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(w, n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+  async function fileInto(w, d, inputId, name, url) {
+    var buf = await xhrBuffer(url);
+    var file = new w.File([new Uint8Array(buf)], name, { type: 'application/octet-stream' });
+    var dt = new w.DataTransfer();
+    dt.items.add(file);
+    var input = d.getElementById(inputId);
+    input.files = dt.files;
+    fire(w, input, 'change');
+    return { file: file, dt: dt, input: input };
+  }
+
+  try {
+    /* ===================== 单标段计算 ===================== */
+    mark('batch');
+    var L = await load('../sgcc-bid-analyzer/batch.html');
+    var w = L.w, d = L.d, $ = function (id) { return d.getElementById(id); };
+    w.confirm = function () { return true; };
+    try { w.localStorage.clear(); } catch (e) { }
+
+    mark('batch-amount');
+    await fileInto(w, d, 'fileInput', '新功能_金额解析.xlsx', '../.fixtures/新功能_金额解析.xlsx');
+    var got = await waitFor(function () { return $('rowCount').textContent === '4 行'; }, 30000);
+    ok(got, '金额解析表导入 4 行（1 条不开标被跳过）', $('rowCount').textContent);
+    if (got) {
+      function entryRow(tr) {
+        function v(f) { var n = tr.querySelector('[data-field="' + f + '"]'); return n ? String(n.value || '').trim() : ''; }
+        return { section: v('section'), pkg: v('packageName'), bidder: v('bidder'), price: v('price') };
+      }
+      var first = entryRow(d.querySelectorAll('#entryBody tr')[0]);
+      ok(first.section === '分标A' && first.pkg === '包1', '标题行之后的表头识别正确，合并单元格向下填充', first.section + '/' + first.pkg);
+      var allPrices = Array.prototype.map.call(d.querySelectorAll('#entryBody tr'), function (tr) { return Number(entryRow(tr).price); });
+      ok(allPrices.length === 4 && allPrices.every(function (n) { return Math.abs(n - 1234.56) <= 1e-6; }),
+        '元/万元/万 三种写法统一换算为 1234.56', allPrices.join(','));
+      ok($('importStatus').textContent.indexOf('跳过 1 行') >= 0 &&
+        $('importStatus').textContent.indexOf('报价无效 1') >= 0, '状态栏给出跳过原因', $('importStatus').textContent);
+      ok($('importStatus').textContent.indexOf('报价列「投标价格」') >= 0, '状态栏显示识别到的报价列', $('importStatus').textContent);
+    }
+
+    click(w, $('clearBtn')); await sleep(200);
+    mark('batch-header-unit');
+    await fileInto(w, d, 'fileInput', '新功能_表头元.xlsx', '../.fixtures/新功能_表头元.xlsx');
+    var gotU = await waitFor(function () { return $('rowCount').textContent === '2 行'; }, 30000);
+    ok(gotU, '表头为“元”的金额表导入 2 行', $('rowCount').textContent);
+    if (gotU) {
+      var up = Array.prototype.map.call(d.querySelectorAll('#entryBody tr'), function (tr) {
+        return Number(tr.querySelector('[data-field="price"]').value);
+      });
+      ok(Math.abs(up[0] - 1234.56) < 1e-6 && Math.abs(up[1] - 2345.67) < 1e-6,
+        '表头单位“元”自动换算成万元', up.join(','));
+    }
+
+    click(w, $('clearBtn')); await sleep(200);
+    mark('batch-rate');
+    click(w, d.querySelector('.b-method[data-method="interval_rate"]')); await sleep(250);
+    await fileInto(w, d, 'fileInput', '新功能_折扣率解析.xlsx', '../.fixtures/新功能_折扣率解析.xlsx');
+    var gotR = await waitFor(function () { return $('rowCount').textContent === '3 行'; }, 30000);
+    ok(gotR, '折扣率表导入 3 行', $('rowCount').textContent);
+    if (gotR) {
+      var rp = Array.prototype.map.call(d.querySelectorAll('#entryBody tr'), function (tr) {
+        return Number(tr.querySelector('[data-field="price"]').value);
+      });
+      ok(Math.abs(rp[0] - 85) < 1e-6 && Math.abs(rp[1] - 98.5) < 1e-6 && Math.abs(rp[2] - 250) < 1e-6,
+        '百分比格式单元格 0.85→85、2.5→250，文本 98.5% 保持 98.5', rp.join(','));
+    }
+
+    click(w, $('clearBtn')); await sleep(200);
+    mark('batch-xls');
+    click(w, d.querySelector('.b-method[data-method="interval_amount"]')); await sleep(250);
+    await fileInto(w, d, 'fileInput', '新功能_旧版.xls', '../.fixtures/新功能_旧版.xls');
+    var gotXls = await waitFor(function () { return $('rowCount').textContent === '2 行'; }, 60000);
+    ok(gotXls, '旧版 .xls 可按需加载 SheetJS 并导入', $('rowCount').textContent);
+    if (gotXls) {
+      var xp = Array.prototype.map.call(d.querySelectorAll('#entryBody tr'), function (tr) {
+        return Number(tr.querySelector('[data-field="price"]').value);
+      });
+      ok(xp[0] === 100 && xp[1] === 200, '.xls 报价解析正确', xp.join(','));
+    }
+
+    click(w, $('clearBtn')); await sleep(200);
+    mark('batch-mhtml-grid');
+    await fileInto(w, d, 'fileInput', '浙江_集束绝缘导线.mhtml', '../.fixtures/浙江_集束绝缘导线.mhtml');
+    var gotGrid = await waitFor(function () { return $('rowCount').textContent === '60 行'; }, 90000);
+    ok(gotGrid, '国网 dx-data-row 网页（aria-label）识别 60 行有效报价（3 条“无”跳过）', $('rowCount').textContent);
+    if (gotGrid) {
+      var gfirst = d.querySelector('#entryBody tr');
+      ok(gfirst && gfirst.querySelector('[data-field="section"]').value.trim() === '集束绝缘导线布电线',
+        'dx 网格分标名称识别正确', gfirst && gfirst.querySelector('[data-field="section"]').value);
+      ok(gfirst && gfirst.querySelector('[data-field="packageName"]').value.trim() === '包1',
+        'dx 网格分包名称识别正确', gfirst && gfirst.querySelector('[data-field="packageName"]').value);
+    }
+
+    /* ===================== 多标段计算 ===================== */
+    mark('multi');
+    L = await load('../sgcc-bid-analyzer/multi.html');
+    w = L.w; d = L.d; $ = function (id) { return d.getElementById(id); };
+    w.confirm = function () { return true; };
+    try { w.localStorage.clear(); } catch (e) { }
+
+    mark('multi-rate-method');
+    await fileInto(w, d, 'fileInput', '新功能_折扣率解析.xlsx', '../.fixtures/新功能_折扣率解析.xlsx');
+    var gotM = await waitFor(function () { return d.querySelectorAll('#recordsBody tr[data-id]').length === 1; }, 30000);
+    ok(gotM, '多标段导入折扣率表', d.querySelectorAll('#recordsBody tr[data-id]').length);
+    if (gotM) {
+      var mrow = d.querySelector('#recordsBody tr[data-id]');
+      var msel = mrow.querySelector('select[data-field="method"]');
+      msel.value = 'interval_rate'; fire(w, msel, 'change'); await sleep(200);
+      click(w, $('calcAll'));
+      var mdone = await waitFor(function () { return $('resultCard').hidden === false; }, 15000);
+      ok(mdone, '多标段切换折扣率方法后计算完成');
+      ok($('summaryBody').textContent.indexOf('91.750000') >= 0,
+        '折扣率按方法从原始单元格解析（0.85→85、2.5→250 超限）→ 基准价 91.75', $('summaryBody').textContent.slice(0, 100));
+    }
+
+    click(w, $('clearAll')); await sleep(250);
+    mark('multi-weight');
+    await fileInto(w, d, 'fileInput', '新功能_架空权重.xlsx', '../.fixtures/新功能_架空权重.xlsx');
+    var gotW = await waitFor(function () { return d.querySelectorAll('#recordsBody tr[data-id]').length === 1; }, 30000);
+    ok(gotW, '多标段导入架空分标');
+    if (gotW) {
+      setWeightCheck: {
+        var editBtn = d.querySelector('#recordsBody tr[data-id] [data-edit]');
+        if (!editBtn) { ok(false, '打开参数对话框'); break setWeightCheck; }
+        click(w, editBtn); await sleep(200);
+        ok($('qWeight').value === '50', '含“架空”的分标默认权重 50%', $('qWeight').value);
+        click(w, $('paramCancel')); await sleep(120);
+      }
+    }
+
+    click(w, $('clearAll')); await sleep(250);
+    mark('multi-mhtml-grid');
+    var mhBuf = await xhrBuffer('../.fixtures/浙江_集束绝缘导线.mhtml');
+    var mhFile = new w.File([new Uint8Array(mhBuf)], '浙江_集束绝缘导线.mhtml', { type: 'application/octet-stream' });
+    var mhDt = new w.DataTransfer(); mhDt.items.add(mhFile);
+    var mhInput = $('fileInput'); mhInput.files = mhDt.files; fire(w, mhInput, 'change');
+    var gotMG = await waitFor(function () { return d.querySelectorAll('#recordsBody tr[data-id]').length === 1; }, 90000);
+    ok(gotMG, '多标段导入国网 dx-data-row 网页', d.querySelectorAll('#recordsBody tr[data-id]').length);
+    if (gotMG) {
+      var mgTds = d.querySelectorAll('#recordsBody tr[data-id] > td');
+      ok(mgTds[3].textContent.trim() === '3' && mgTds[4].textContent.trim() === '63' && mgTds[5].textContent.trim() === '60',
+        'dx 网格解析为 1 分标 / 3 包 / 63 行（有效 60）', mgTds[3].textContent + '/' + mgTds[4].textContent + '/' + mgTds[5].textContent);
+      // 同一文件再次选择：文件签名去重，不应重复追加
+      await sleep(600);
+      var mhFile2 = new w.File([new Uint8Array(mhBuf)], '浙江_集束绝缘导线.mhtml', {
+        type: 'application/octet-stream', lastModified: mhFile.lastModified
+      });
+      var mhDt2 = new w.DataTransfer(); mhDt2.items.add(mhFile2);
+      mhInput.files = mhDt2.files; fire(w, mhInput, 'change');
+      var deduped = await waitFor(function () { return $('toast').textContent.indexOf('重复文件') >= 0; }, 15000);
+      ok(deduped && d.querySelectorAll('#recordsBody tr[data-id]').length === 1,
+        '重复选择同一文件会跳过，不重复导入', $('toast').textContent);
+    }
+
+    /* ===================== 中标结果统计 ===================== */
+    mark('stat');
+    L = await load('../sgcc-bid-analyzer/stat.html');
+    w = L.w; d = L.d; $ = function (id) { return d.getElementById(id); };
+    w.confirm = function () { return true; };
+    await fileInto(w, d, 'statFile', '新功能_中标清单.xlsx', '../.fixtures/新功能_中标清单.xlsx');
+    var gotStat = await waitFor(function () { return $('statBody2').textContent.indexOf('甲电缆有限公司') >= 0; }, 30000);
+    ok(gotStat, '中标清单合并单元格/排序识别', $('statStatus').textContent);
+    if (gotStat) {
+      ok($('mPkg').textContent === '2' && $('mBidder').textContent === '2' && $('mAmount').textContent === '1730',
+        '只统计排序第 1 名，并按“分配金额”汇总：2 包 / 2 家 / 1730', [$('mPkg').textContent, $('mBidder').textContent, $('mAmount').textContent].join('/'));
+      ok($('statStatus').textContent.indexOf('已导入 4 条') >= 0 && $('statStatus').textContent.indexOf('2 条使用分配金额') >= 0,
+        '状态栏说明识别条数与分配金额使用情况', $('statStatus').textContent);
+      var srow = d.querySelector('#statBody2 tr');
+      ok(srow && srow.textContent.indexOf('甲电缆有限公司') >= 0 && srow.textContent.indexOf('950') >= 0,
+        '分配金额 950 用于统计', srow && srow.textContent);
+    }
+
+    /* ===================== 中标结果比对 ===================== */
+    mark('win');
+    L = await load('../sgcc-bid-analyzer/win.html');
+    w = L.w; d = L.d; $ = function (id) { return d.getElementById(id); };
+    w.confirm = function () { return true; };
+    await fileInto(w, d, 'winFile', '新功能_中标清单_win.xlsx', '../.fixtures/新功能_中标清单_win.xlsx');
+    var gotWin1 = await waitFor(function () { return $('winStatus').textContent.indexOf('已导入') >= 0; }, 30000);
+    ok(gotWin1, '中标比对导入中标清单', $('winStatus').textContent);
+    var abuf = await xhrBuffer('../.fixtures/新功能_价格分析表.xlsx');
+    var afile = new w.File([new Uint8Array(abuf)], '新功能_价格分析表.xlsx', { type: 'application/octet-stream' });
+    var adt = new w.DataTransfer(); adt.items.add(afile);
+    var ainput = $('anaFile'); ainput.files = adt.files; fire(w, ainput, 'change');
+    var gotWin2 = await waitFor(function () { return $('anaStatus').textContent.indexOf('已导入') >= 0; }, 30000);
+    ok(gotWin2, '中标比对导入价格分析表', $('anaStatus').textContent);
+    if (gotWin1 && gotWin2 && !$('runBtn').disabled) {
+      click(w, $('runBtn'));
+      var ran = await waitFor(function () { return !$('resultCard').hidden && d.querySelectorAll('#pkgBody tr').length >= 2; }, 30000);
+      ok(ran, '中标比对完成', $('runHint').textContent);
+      if (ran) {
+        var wtrs = d.querySelectorAll('#pkgBody tr');
+        var rowA = null, rowB = null;
+        for (var wi = 0; wi < wtrs.length; wi++) {
+          if (wtrs[wi].textContent.indexOf('分标A') >= 0) rowA = wtrs[wi];
+          if (wtrs[wi].textContent.indexOf('分标B') >= 0) rowB = wtrs[wi];
+        }
+        ok(rowA && rowA.children[4].textContent.trim() === '甲电缆有限公司' && rowA.children[8].textContent.trim() === '2',
+          '同包多候选人时取排序 1 的中标人（A：甲），并算出其中标排名 2', rowA && rowA.textContent);
+        ok(rowB && rowB.children[4].textContent.trim() === '丁电缆有限公司' && rowB.children[8].textContent.trim() === '1',
+          '合并单元格向下填充后仍能匹配到排序 1 的中标人（B：丁）', rowB && rowB.textContent);
+      }
+    } else {
+      ok(false, '中标比对文件导入后按钮应可用', $('anaStatus').textContent);
+    }
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'PARSE:PASS ' : 'PARSE:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

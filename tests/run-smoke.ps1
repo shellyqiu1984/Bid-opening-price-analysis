@@ -1,4 +1,4 @@
-﻿# 浏览器冒烟测试：不依赖 Node，用本机 Edge 无头模式跑断言
+# 浏览器冒烟测试：不依赖 Node，用本机 Edge 无头模式跑断言
 #   .\run-smoke.ps1                  -> engine-smoke.html（计算引擎 + Excel 读写，70 项）
 #   .\run-smoke.ps1 -Page ui-smoke.html  -> 界面级测试（真实点击 6 种方法并计算）
 # 首次运行可能需要：
@@ -34,4 +34,4 @@ $pre = [regex]::Match($dom, '(?s)<pre id="out">(.*?)</pre>')
 if (-not $pre.Success) { throw '未取到测试输出，请查看 last-run.html' }
 $text = $pre.Groups[1].Value -replace '&lt;', '<' -replace '&gt;', '>' -replace '&quot;', '"' -replace '&amp;', '&'
 $text -split "`n" | ForEach-Object { $_ }
-if ($text -notmatch '(SMOKE|UI|NODE|MULTI|REAL|PERFILE|BIG|BEXPORT|RWATCH|WEB|WIN|STAT):PASS') { exit 1 }
+if ($text -notmatch '(SMOKE|UI|NODE|MULTI|REAL|PERFILE|BIG|BEXPORT|RWATCH|WEB|WIN|STAT|PARSE|PCT):PASS') { exit 1 }

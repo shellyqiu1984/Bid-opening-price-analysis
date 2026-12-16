@@ -156,13 +156,38 @@
     return text;
   }
 
-  function parseSheet(xml, shared) {
+  /** 解析 styles.xml，返回 cellXfs 下标 → 是否百分比格式 */
+  function parsePercentStyles(xml) {
+    var pct = [];
+    if (!xml) return pct;
+    var custom = {};
+    var nre = /<numFmt\b([^>]*?)\/?>/g;
+    var nm;
+    while ((nm = nre.exec(xml))) {
+      var id = attr(nm[1], 'numFmtId');
+      if (id != null) custom[id] = decodeXml(attr(nm[1], 'formatCode') || '');
+    }
+    var block = /<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(xml);
+    if (!block) return pct;
+    var xre = /<xf\b([^>]*?)\/?>/g;
+    var xm;
+    while ((xm = xre.exec(block[1]))) {
+      var fmtId = attr(xm[1], 'numFmtId');
+      var code = custom[fmtId];
+      pct.push(fmtId === '9' || fmtId === '10' || (code != null && /%/.test(code)));
+    }
+    return pct;
+  }
+
+  function parseSheet(xml, shared, pctStyles) {
     var rows = [];
+    var pctRows = [];
     var rowRe = /<row\b([^>]*)(?:\/>|>([\s\S]*?)<\/row>)/g;
     var rm;
     while ((rm = rowRe.exec(xml))) {
       var body = rm[2] || '';
       var cells = [];
+      var pctRow = [];
       var lastCol = -1;
       var cellRe = /<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g;
       var cm;
@@ -173,6 +198,8 @@
         var col = ref ? colIndex(ref) : lastCol + 1;
         lastCol = col;
         var type = attr(cAttrs, 't');
+        var styleId = parseInt(attr(cAttrs, 's') || '0', 10);
+        if (pctStyles && pctStyles[styleId]) pctRow[col] = true;
         var value = '';
         if (type === 's') {
           var idx = parseInt(valueTag(inner), 10);
@@ -189,9 +216,13 @@
       }
       var arr = [];
       for (var i = 0; i < cells.length; i++) arr.push(cells[i] === undefined ? '' : cells[i]);
-      if (arr.length) rows.push(arr);
+      if (arr.length) {
+        rows.push(arr);
+        for (var j = 0; j < arr.length; j++) if (pctRow[j] === undefined) pctRow[j] = false;
+        pctRows.push(pctRow);
+      }
     }
-    return rows;
+    return { rows: rows, pct: pctRows };
   }
 
   function normalizeTarget(target) {
@@ -231,18 +262,20 @@
     }
 
     var shared = parseSharedStrings(files['xl/sharedStrings.xml'] ? utf8Decode(files['xl/sharedStrings.xml']) : '');
+    var pctStyles = parsePercentStyles(files['xl/styles.xml'] ? utf8Decode(files['xl/styles.xml']) : '');
     var sheets = [];
     for (var i = 0; i < defs.length; i++) {
       var path = rels[defs[i].rid] || ('xl/worksheets/sheet' + (i + 1) + '.xml');
       if (!files[path]) continue;
-      var rows = parseSheet(utf8Decode(files[path]), shared);
-      sheets.push({ name: defs[i].name, rows: rows });
+      var parsedSheet = parseSheet(utf8Decode(files[path]), shared, pctStyles);
+      sheets.push({ name: defs[i].name, rows: parsedSheet.rows, pct: parsedSheet.pct });
     }
 
     if (!sheets.length) {
       var fallback = files['xl/worksheets/sheet1.xml'];
       if (!fallback) throw new Error('未找到工作表数据');
-      sheets.push({ name: 'Sheet1', rows: parseSheet(utf8Decode(fallback), shared) });
+      var parsedFallback = parseSheet(utf8Decode(fallback), shared, pctStyles);
+      sheets.push({ name: 'Sheet1', rows: parsedFallback.rows, pct: parsedFallback.pct });
     }
     return { sheets: sheets };
   }
@@ -811,11 +844,12 @@
     return decodeBytesText(new Uint8Array(out));
   }
 
-  /** 从 MHTML 里取出 text/html 那一段 */
+  /** 从 MHTML 里取出所有 text/html 段（部分平台会把一页拆成多个 HTML 段） */
   function readMhtmlHtml(bytes) {
     var raw = decodeBytesText(bytes);
     var bm = raw.match(/boundary\s*=\s*"?([^"\s;]+)"?/i);
     var parts = bm ? raw.split('--' + bm[1]) : [raw];
+    var html = '';
     for (var i = 0; i < parts.length; i++) {
       var part = parts[i];
       if (!/Content-Type:\s*text\/html/i.test(part)) continue;
@@ -828,15 +862,43 @@
           var bin = atob(b64);
           var arr = new Uint8Array(bin.length);
           for (var k = 0; k < bin.length; k++) arr[k] = bin.charCodeAt(k) & 0xFF;
-          return decodeBytesText(arr);
-        } catch (e) { return body; }
+          html += decodeBytesText(arr);
+        } catch (e) { html += body; }
+      } else if (/Content-Transfer-Encoding:\s*quoted-printable/i.test(part)) {
+        html += decodeQuotedPrintable(body);
+      } else {
+        html += body;
       }
-      if (/Content-Transfer-Encoding:\s*quoted-printable/i.test(part)) {
-        return decodeQuotedPrintable(body);
-      }
-      return body;
     }
-    return raw;
+    return html || raw;
+  }
+
+  /**
+   * 国网开标记录页使用 DevExpress 网格：tr.dx-data-row + td[aria-label="列 X, 值 Y"]。
+   * 直接从 aria-label 取值比依赖页面显示文本/列可见性更稳（列被隐藏或文字被截断也不影响）。
+   * 返回与 Excel 模板一致的二维表；不是该结构时返回 null，交回通用表格解析。
+   */
+  function dxGridRows(doc) {
+    var trs = doc.querySelectorAll('tr.dx-row.dx-data-row');
+    if (!trs.length) return null;
+    var FIELD_MAP = {
+      '序号': 'seq', '分标名称': 'sectionName', '分标编号': 'sectionNo', '分包名称': 'packageName',
+      '轮次': 'round', '项目单位': 'unit', '投标人名称': 'company', '折扣率': 'discount',
+      '投标价格': 'price', '开标备注': 'remark'
+    };
+    var out = [['序号', '分标名称', '分标编号', '分包名称', '轮次', '项目单位', '投标人名称', '折扣率', '投标价格', '开标备注']];
+    Array.prototype.forEach.call(trs, function (tr) {
+      var rec = { seq: '', sectionName: '', sectionNo: '', packageName: '', round: '', unit: '', company: '', discount: '', price: '', remark: '' };
+      Array.prototype.forEach.call(tr.querySelectorAll('td[role="gridcell"]'), function (td) {
+        var m = String(td.getAttribute('aria-label') || '').match(/^列\s*([^,]+),\s*值\s*([\s\S]*)$/);
+        if (!m) return;
+        var field = FIELD_MAP[m[1].trim()];
+        if (field) rec[field] = m[2].trim();
+      });
+      if (!rec.company) return;
+      out.push([String(out.length), rec.sectionName, rec.sectionNo, rec.packageName, rec.round, rec.unit, rec.company, rec.discount, rec.price, rec.remark || '无']);
+    });
+    return out.length > 1 ? out : null;
   }
 
   /** 把网页里最大的那张表格转成二维数组（表头在另一张小表里时会自动拼上） */
@@ -844,6 +906,8 @@
     if (typeof DOMParser === 'undefined') return [];
     var doc;
     try { doc = new DOMParser().parseFromString(String(html || ''), 'text/html'); } catch (e) { return []; }
+    var gridRows = dxGridRows(doc);
+    if (gridRows) return gridRows;
     var tables = Array.prototype.slice.call(doc.querySelectorAll('table')).map(function (t) {
       return Array.prototype.map.call(t.rows || [], function (tr) {
         return Array.prototype.map.call(tr.cells, function (cell) {
@@ -876,6 +940,53 @@
     var lower = String(fileName || '').toLowerCase();
     var html = /\.(mhtml|mht)$/.test(lower) ? readMhtmlHtml(bytes) : decodeBytesText(bytes);
     return htmlToRows(html);
+  }
+
+  /* ------------------------- 旧版 .xls（按需加载 SheetJS） ------------------------- */
+
+  var sheetJsPromise = null;
+  function loadSheetJS() {
+    var g = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this);
+    if (g.XLSX) return Promise.resolve(g.XLSX);
+    if (sheetJsPromise) return sheetJsPromise;
+    if (typeof document !== 'undefined') {
+      sheetJsPromise = new Promise(function (resolve, reject) {
+        var s = document.createElement('script');
+        s.src = 'vendor/xlsx.full.min.js';
+        s.onload = function () {
+          if (g.XLSX) resolve(g.XLSX);
+          else reject(new Error('SheetJS 加载成功但未取得 XLSX 对象'));
+        };
+        s.onerror = function () { reject(new Error('缺少 vendor/xlsx.full.min.js，无法读取 .xls')); };
+        document.head.appendChild(s);
+      });
+      return sheetJsPromise;
+    }
+    if (typeof require === 'function') {
+      try {
+        g.XLSX = require('./vendor/xlsx.full.min.js');
+        sheetJsPromise = Promise.resolve(g.XLSX);
+      } catch (e) {
+        sheetJsPromise = Promise.reject(new Error('缺少 vendor/xlsx.full.min.js，无法读取 .xls'));
+      }
+      return sheetJsPromise;
+    }
+    sheetJsPromise = Promise.reject(new Error('当前环境不支持 .xls'));
+    return sheetJsPromise;
+  }
+
+  /** 读取 .xls（BIFF），返回与 readWorkbook 一致的 { sheets: [{ name, rows }] } */
+  async function readXlsWorkbook(input) {
+    var XLSX = await loadSheetJS();
+    var wb = XLSX.read(input, { type: 'array' });
+    var sheets = [];
+    (wb.SheetNames || []).forEach(function (name) {
+      var ws = wb.Sheets[name];
+      if (!ws) return;
+      var rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+      sheets.push({ name: name, rows: rows });
+    });
+    return { sheets: sheets };
   }
 
   /* ------------------------- CSV / 分隔文本 ------------------------- */
@@ -920,6 +1031,8 @@
 
   return {
     readWorkbook: readWorkbook,
+    readXlsWorkbook: readXlsWorkbook,
+    loadSheetJS: loadSheetJS,
     writeWorkbook: writeWorkbook,
     readTableFile: readTableFile,
     htmlToRows: htmlToRows,

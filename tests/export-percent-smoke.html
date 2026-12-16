@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PCT:INIT</title>
+<style>
+  body { font: 12px/1.55 Consolas, "Microsoft YaHei", monospace; margin: 0; }
+  #wrap { display: flex; }
+  iframe { width: 1180px; height: 900px; border: 1px solid #ccc; }
+  #out { padding: 8px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <iframe id="app" src="about:blank"></iframe>
+  <pre id="out">running…</pre>
+</div>
+<script>
+(async function () {
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  async function waitFor(fn, ms) {
+    var limit = ms || 30000;
+    for (var t = 0; t < limit; t += 200) { if (fn()) return true; await sleep(200); }
+    return false;
+  }
+  function xhrBuffer(url) {
+    return new Promise(function (res, rej) {
+      var x = new XMLHttpRequest(); x.open('GET', url, true); x.responseType = 'arraybuffer';
+      x.onload = function () { res(x.response); }; x.onerror = function () { rej(new Error('xhr')); }; x.send();
+    });
+  }
+  var lines = [], pass = 0, fail = 0;
+  function ok(c, n, extra) {
+    if (c) { pass++; lines.push('PASS  ' + n); }
+    else { fail++; lines.push('FAIL  ' + n + (extra === undefined ? '' : '  actual=' + extra)); }
+  }
+  function mark(s) { document.getElementById('out').textContent = 'RUN:' + s; }
+
+  var frame = document.getElementById('app');
+  async function load(src) {
+    await new Promise(function (res) {
+      frame.addEventListener('load', function () { setTimeout(res, 700); }, { once: true });
+      frame.src = src;
+    });
+    return { w: frame.contentWindow, d: frame.contentDocument };
+  }
+  function click(w, n) { n.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true })); }
+  function fire(w, n, t) { n.dispatchEvent(new w.Event(t, { bubbles: true })); }
+  async function importFile(w, d, inputId, name, url) {
+    var buf = await xhrBuffer(url);
+    var file = new w.File([new Uint8Array(buf)], name, { type: 'application/octet-stream' });
+    var dt = new w.DataTransfer(); dt.items.add(file);
+    var input = d.getElementById(inputId); input.files = dt.files; fire(w, input, 'change');
+  }
+  function sheetByName(wb, name) {
+    return (wb.sheets || []).filter(function (s) { return s.name === name; })[0] || null;
+  }
+  function headerIdx(sheet) {
+    var rows = sheet.rows || [];
+    for (var i = 0; i < rows.length; i++) if (String((rows[i] || [])[0] || '') === '序号') return i;
+    return -1;
+  }
+  function infoVal(sheet, label) {
+    var rows = sheet.rows || [];
+    for (var i = 0; i < rows.length; i++) {
+      if (String((rows[i] || [])[0] || '') === label) return (rows[i] || [])[1];
+    }
+    return null;
+  }
+  function infoOrder(sheet) {
+    var rows = sheet.rows || [], out = [];
+    for (var i = 0; i < rows.length; i++) {
+      var label = String((rows[i] || [])[0] || '');
+      if (/^(项目名称|开标日期|评分方法|浮动说明|基准价|价格权重|价格权值|最高限值)$/.test(label)) out.push(label);
+    }
+    return out;
+  }
+  function firstTitleRow(sheet, title) {
+    var h = headerIdx(sheet); if (h < 0) return null;
+    var head = (sheet.rows[h] || []).map(function (v) { return String(v == null ? '' : v); });
+    var cBid = head.indexOf('投标人名称');
+    var cPrice = -1, cBase = -1, cTerm = head.indexOf('关注厂家');
+    for (var c = 0; c < head.length; c++) {
+      if (cPrice < 0 && head[c].indexOf('报价') === 0) cPrice = c;
+      if (cBase < 0 && head[c].indexOf('基准价') === 0) cBase = c;
+    }
+    var rowIdx = -1;
+    for (var r = h + 1; r < (sheet.rows || []).length; r++) {
+      var row = sheet.rows[r] || [];
+      if (String(row[cBid] || '').indexOf(title) >= 0 || (cTerm >= 0 && String(row[cTerm] || '').indexOf(title) >= 0)) { rowIdx = r; break; }
+    }
+    if (rowIdx < 0) return null;
+    var row = sheet.rows[rowIdx] || [];
+    return { price: String(row[cPrice] == null ? '' : row[cPrice]), base: String(row[cBase] == null ? '' : row[cBase]) };
+  }
+  function baseFromSummarySheet(sheet) {
+    var h = headerIdx(sheet); if (h < 0) return null;
+    var head = (sheet.rows[h] || []).map(function (v) { return String(v == null ? '' : v); });
+    var cBase = -1;
+    for (var c = 0; c < head.length; c++) {
+      if (head[c].indexOf('基准价') === 0 && head[c].indexOf('样本') < 0) {
+        cBase = c;
+        if (head[c].indexOf('基准价(') === 0) break;
+      }
+    }
+    if (cBase < 0) return null;
+    var row = (sheet.rows || [])[h + 1] || [];
+    return String(row[cBase] == null ? '' : row[cBase]);
+  }
+
+  try {
+    /* ===================== 单标段计算导出 ===================== */
+    mark('batch');
+    var L = await load('../sgcc-bid-analyzer/batch.html');
+    var w = L.w, d = L.d, $ = function (id) { return d.getElementById(id); };
+    w.confirm = function () { return true; };
+    try { w.localStorage.clear(); } catch (e) { }
+    var blobs = [], downloads = [];
+    w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+    w.URL.revokeObjectURL = function () { };
+    w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+
+    click(w, d.querySelector('.b-method[data-method="interval_rate"]'));
+    await sleep(250);
+    await importFile(w, d, 'fileInput', '新功能_折扣率解析.xlsx', '../.fixtures/新功能_折扣率解析.xlsx');
+    var got = await waitFor(function () { return $('rowCount').textContent === '3 行'; }, 30000);
+    ok(got, '单标段导入折扣率表', $('rowCount').textContent);
+    $('watchInput').value = '乙'; click(w, $('addWatch')); await sleep(150);
+    click(w, $('calcBtn'));
+    var calced = await waitFor(function () { return $('resultsCard').hidden === false; }, 30000);
+    ok(calced, '单标段折扣率计算完成');
+    blobs.length = 0; downloads.length = 0;
+    click(w, $('exportAll'));
+    var exported = await waitFor(function () { return blobs.length > 0 && downloads.length > 0; }, 15000);
+    ok(exported, '单标段导出完成', downloads.join('|'));
+    if (exported) {
+      var wb1 = await w.XLSXLite.readWorkbook(new Uint8Array(await blobs[0].arrayBuffer()));
+      var sum1 = sheetByName(wb1, '包汇总');
+      var watch1 = sheetByName(wb1, '关注厂家');
+      ok(!!sum1 && !!watch1, '导出包含包汇总与关注厂家');
+      if (watch1) {
+        var ord1 = infoOrder(watch1);
+        var fi = ord1.indexOf('浮动说明'), bi = ord1.indexOf('基准价'), wi = ord1.indexOf('价格权重');
+        ok(bi === fi + 1 && wi === bi + 1, '单标段：浮动说明 → 基准价 → 价格权重', ord1.join('|'));
+        ok(String(infoVal(watch1, '基准价')) === '91.75%', '单标段：关注厂家表头基准价带 %', infoVal(watch1, '基准价'));
+        var one1 = firstTitleRow(watch1, '乙');
+        ok(one1 && /%$/.test(one1.price) && /%$/.test(one1.base), '单标段：关注厂家报价/基准价带 %', one1 ? one1.price + ' / ' + one1.base : '');
+        ok(one1 && one1.price === '98.5%' && one1.base === '91.75%', '单标段：关注厂家数值正确', one1 ? one1.price + ' / ' + one1.base : '');
+      }
+      if (sum1) {
+        var s1 = baseFromSummarySheet(sum1);
+        ok(s1 === '91.75%', '单标段：包汇总基准价带 %', s1);
+      }
+    }
+
+    /* ===================== 多标段计算导出 ===================== */
+    mark('multi');
+    L = await load('../sgcc-bid-analyzer/multi.html');
+    w = L.w; d = L.d; $ = function (id) { return d.getElementById(id); };
+    w.confirm = function () { return true; };
+    try { w.localStorage.clear(); } catch (e) { }
+    blobs = []; downloads = [];
+    w.URL.createObjectURL = function (b) { blobs.push(b); return 'blob:stub'; };
+    w.URL.revokeObjectURL = function () { };
+    w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
+
+    await importFile(w, d, 'fileInput', '新功能_折扣率解析.xlsx', '../.fixtures/新功能_折扣率解析.xlsx');
+    var gotM = await waitFor(function () { return d.querySelectorAll('#recordsBody tr[data-id]').length === 1; }, 30000);
+    ok(gotM, '多标段导入折扣率表');
+    if (gotM) {
+      var msel = d.querySelector('#recordsBody tr[data-id] select[data-field="method"]');
+      msel.value = 'interval_rate'; fire(w, msel, 'change'); await sleep(200);
+      $('watchInput').value = '乙'; click(w, $('addWatch')); await sleep(150);
+      click(w, $('calcAll'));
+      var calcedM = await waitFor(function () { return $('resultCard').hidden === false; }, 15000);
+      ok(calcedM, '多标段折扣率计算完成');
+      blobs.length = 0; downloads.length = 0;
+      click(w, $('exportAll'));
+      var exportedM = await waitFor(function () { return blobs.length > 0 && downloads.length > 0; }, 20000);
+      ok(exportedM, '多标段导出完成', downloads.join('|'));
+      if (exportedM) {
+        var wb2 = await w.XLSXLite.readWorkbook(new Uint8Array(await blobs[0].arrayBuffer()));
+        var sum2 = sheetByName(wb2, '包汇总');
+        var watch2 = sheetByName(wb2, '关注厂家');
+        ok(!!sum2 && !!watch2, '多标段导出包含包汇总与关注厂家');
+        if (watch2) {
+          var ord2 = infoOrder(watch2);
+          var fi2 = ord2.indexOf('浮动说明'), bi2 = ord2.indexOf('基准价'), wi2 = ord2.indexOf('价格权重');
+          ok(bi2 === fi2 + 1 && wi2 === bi2 + 1, '多标段：浮动说明 → 基准价 → 价格权重', ord2.join('|'));
+          ok(String(infoVal(watch2, '基准价')) === '91.75%', '多标段：关注厂家表头基准价带 %', infoVal(watch2, '基准价'));
+          var one2 = firstTitleRow(watch2, '乙');
+          ok(one2 && /%$/.test(one2.price) && /%$/.test(one2.base), '多标段：关注厂家报价/基准价带 %', one2 ? one2.price + ' / ' + one2.base : '');
+          ok(one2 && one2.price === '98.5%' && one2.base === '91.75%', '多标段：关注厂家数值正确', one2 ? one2.price + ' / ' + one2.base : '');
+        }
+        if (sum2) {
+          var s2 = baseFromSummarySheet(sum2);
+          ok(s2 === '91.75%', '多标段：包汇总基准价带 %', s2);
+        }
+      }
+    }
+  } catch (e) {
+    fail++; lines.push('FAIL  异常: ' + (e && e.stack ? e.stack : e));
+  }
+  finish();
+
+  function finish() {
+    var head = (fail === 0 ? 'PCT:PASS ' : 'PCT:FAIL ') + pass + '/' + (pass + fail);
+    document.title = head;
+    lines.unshift(head);
+    document.getElementById('out').textContent = lines.join('\n');
+  }
+})();
+</script>
+</body>
+</html>

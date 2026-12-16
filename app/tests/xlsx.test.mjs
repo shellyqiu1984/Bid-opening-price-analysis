@@ -96,5 +96,39 @@ await testAsync('空工作表可写可读', async () => {
   assert.equal(wb.sheets[0].rows.length, 0);
 });
 
+await testAsync('读取百分比格式并保留 pct 标记', async () => {
+  const Book = require('../vendor/xlsx.full.min.js');
+  const book = Book.utils.book_new();
+  const sheet = Book.utils.aoa_to_sheet([
+    ['分标名称', '分包名称', '投标人名称', '折扣率'],
+    ['分标A', '包1', '甲公司', 0.85],
+    ['', '', '乙公司', '85%'],
+    ['', '', '丙公司', 0.9]
+  ]);
+  sheet['D2'].z = '0.00%';
+  sheet['D4'].z = '0.00%';
+  Book.utils.book_append_sheet(book, sheet, '开标记录');
+  const bytes = Book.write(book, { type: 'buffer', bookType: 'xlsx' });
+  const wb = await XLSX.readWorkbook(bytes);
+  const sh = wb.sheets[0];
+  assert.equal(sh.rows[1][3], 0.85);       // Excel 百分比单元格底层值
+  assert.equal(sh.pct[1][3], true);        // 0.00% 格式
+  assert.equal(sh.pct[2][3], false);       // 文本 85% 不带百分比格式
+  assert.equal(sh.pct[3][3], true);
+});
+
+await testAsync('读取旧版 .xls（按需 SheetJS）', async () => {
+  const Book = require('../vendor/xlsx.full.min.js');
+  const wb = Book.utils.book_new();
+  const ws = Book.utils.aoa_to_sheet([['投标人名称', '投标价格'], ['甲公司', 100], ['乙公司', 200]]);
+  Book.utils.book_append_sheet(wb, ws, '开标记录');
+  const bytes = Book.write(wb, { type: 'buffer', bookType: 'biff8' });
+  const read = await XLSX.readXlsWorkbook(new Uint8Array(bytes));
+  assert.equal(read.sheets.length, 1);
+  assert.equal(read.sheets[0].name, '开标记录');
+  assert.deepEqual(read.sheets[0].rows[0], ['投标人名称', '投标价格']);
+  assert.equal(read.sheets[0].rows[1][1], 100);
+});
+
 console.log(`\n结果：${passed} 通过，${failures.length} 失败\n`);
 if (failures.length) process.exit(1);

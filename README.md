@@ -3,7 +3,7 @@
 纯静态的国网（含各省公司）物资类招标「开标记录 → 基准价 → 价格得分 → 中标比对/统计」工具。
 无需联网、无需安装数据库，双击即用；数据全程在本机处理。
 
-当前版本：**v1.46**（2026-12-15）
+当前版本：**v1.48**（2026-12-16）
 
 ## 功能
 
@@ -26,8 +26,9 @@ app/                        网页版（纯静态，可直接双击 app/index.ht
   stat.html  stat.js        中标结果统计
   batch-engine.js           计算引擎（6 种评分方法、基准价、密集排名）
   xlsx-lite.js              Excel 读写（zip + OOXML，含样式/合并单元格/打印设置）
+  parse-common.js           公共表头/报价/排名解析（单位、百分比、全角数字）
   pdf-table.js              PDF 表格还原（兼容多种中标公示模板）
-  vendor/                   pdf.js（Apache-2.0，UMD 2.16.105）
+  vendor/                   pdf.js（Apache-2.0，UMD 2.16.105）+ SheetJS（按需读取 .xls）
 desktop/                    桌面版（WinForms + WebView2 外壳，build.ps1 一键打包单文件 exe）
 tests/                      浏览器端冒烟测试（Edge 无头模式，无需 Node）
   run-smoke.ps1             运行入口
@@ -53,6 +54,8 @@ cd tests
 .\run-smoke.ps1                                  # 引擎 + Excel 读写，70 项
 .\run-smoke.ps1 -Page ui-smoke.html              # 界面级点击测试，45 项
 .\run-smoke.ps1 -Page win-smoke.html -Budget 300000
+.\run-smoke.ps1 -Page parse-features-smoke.html -Budget 600000   # 导入识别增强
+.\run-smoke.ps1 -Page export-percent-smoke.html -Budget 600000    # 关注厂家基准价行 / 折扣率 %
 ```
 
 > 测试依赖 `../.fixtures/` 下的真实样例（开标记录、中标公示 PDF 等）。
@@ -71,6 +74,8 @@ cd tests
 
 | 版本 | 日期 | 主要变化 |
 | --- | --- | --- |
+| **v1.48** | 2026-12-16 | 关注厂家表头新增「基准价」行（单/多标段统一）；折扣率算法下关注厂家/包汇总的报价、基准价显示 %；多标段顶部方法/导入按钮文案统一、导入按所选评分方法、移除应用全部按钮 |
+| **v1.47** | 2026-12-16 | 导入识别增强：统一报价单位/百分比解析、.xls 按需支持、中标清单合并单元格与分配金额、国网 dx 网格网页、文件去重与自动权重；exe 版本改由 VERSION 统一生成 |
 | **v1.46** | 2026-12-15 | 中标 PDF 跨页截断行自动拼接，修复厂名被截断导致的中标包数统计错误 |
 | v1.45 | 2026-12-15 | 中标 PDF 兼容华东新模板（竖排表头/折行编号）；多标段最高折扣率限价生效，超限废标不参与计算 |
 | v1.44 | 2026-12-15 | 导入按方法自动选「折扣率」或「投标价格」列（浙江台州项目「投标价格」为 / 时自动用折扣率） |

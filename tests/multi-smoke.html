@@ -56,6 +56,11 @@
     mark('init');
     ok(!!$('recordsTable'), '多分标页面初始化完成');
     ok($('recordsCard').hidden === true, '初始状态无分标清单');
+    ok($('pickFiles').textContent.trim() === '导入 Excel', '导入按钮与单标段统一为「导入 Excel」', $('pickFiles').textContent.trim());
+    var fieldLabels = Array.prototype.map.call(d.querySelectorAll('.b-field > span'), function (n) { return n.textContent.trim(); });
+    ok(fieldLabels.indexOf('评分方法') >= 0 && fieldLabels.indexOf('默认评分方法') < 0,
+      '顶部标签改为「评分方法」', fieldLabels.join('|'));
+    ok(!$('applyAll'), '已移除「把默认参数应用到全部分标」按钮');
 
     /* ---------- 构造一个两分标、三包的工作簿 ---------- */
     var X = w.XLSXLite;
@@ -159,12 +164,16 @@
     click($('paramCancel'));
     await sleep(120);
 
-    /* ---------- 重新导入后恢复已保存的参数方案 ---------- */
+    /* ---------- 重新导入按顶部评分方法；已保存参数方案需手动载入 ---------- */
     click($('savePreset'));
     await sleep(200);
     click($('clearAll'));
     await sleep(250);
     ok(d.querySelectorAll('#recordsBody tr').length === 0, '清空后分标清单为空');
+    var mDef = $('mMethod');
+    mDef.value = 'curve_amount';
+    fire(mDef, 'change');
+    await sleep(150);
     var file2 = new w.File([new Uint8Array(bytes)], '测试开标记录.xlsx', {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     });
@@ -174,10 +183,21 @@
     fire(input, 'change');
     var again = await waitFor(function () { return d.querySelectorAll('#recordsBody tr').length === 2; }, 15000);
     ok(again, '重新导入成功');
+    var reRows = d.querySelectorAll('#recordsBody tr[data-id]');
+    ok(reRows.length === 2 &&
+       reRows[0].querySelector('select[data-field="method"]').value === 'curve_amount' &&
+       reRows[1].querySelector('select[data-field="method"]').value === 'curve_amount',
+       '重新导入按顶部评分方法生成分标（不被已保存方案覆盖）',
+       reRows.length + ' ' + (reRows[0] ? reRows[0].querySelector('select[data-field="method"]').value : ''));
+    click($('loadPreset'));
+    await sleep(200);
+    ok(d.querySelector('#recordsBody tr[data-id] select[data-field="method"]').value === 'interval_amount',
+       '点「载入参数方案」后恢复保存的逐分标方法',
+       d.querySelector('#recordsBody tr[data-id] select[data-field="method"]').value);
     click($('calcAll'));
     await waitFor(function () { return $('resultCard').hidden === false; }, 15000);
     ok($('summaryBody').textContent.indexOf('99.746250') >= 0,
-      '重新导入后自动恢复「包1 限价 101」', $('summaryBody').textContent.slice(0, 80));
+      '载入参数方案后恢复「包1 限价 101」', $('summaryBody').textContent.slice(0, 80));
 
     mark('watch');
     /* ---------- 关注厂家 ---------- */

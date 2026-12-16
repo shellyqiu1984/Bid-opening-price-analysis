@@ -7,9 +7,10 @@
 
   var E = window.BatchEngine;
   var X = window.XLSXLite;
-  if (!E || !X) {
+  var P = window.ParseCommon;
+  if (!E || !X || !P) {
     document.body.insertAdjacentHTML('beforeend',
-      '<div style="padding:30px">脚本加载失败，请确认 batch-engine.js 与 xlsx-lite.js 文件完整。</div>');
+      '<div style="padding:30px">脚本加载失败，请确认 batch-engine.js、xlsx-lite.js 与 parse-common.js 文件完整。</div>');
     return;
   }
 
@@ -26,7 +27,8 @@
     result: null,
     stale: false,
     expanded: {},
-    editingId: null
+    editingId: null,
+    seenFiles: {}
   };
 
   var el = {};
@@ -219,7 +221,7 @@
     var lim = mm.rate ? rec.params.rateCap : rec.params.cap;
     var valid = 0;
     rec.rows.forEach(function (r) {
-      var v = mm.rate ? (isFinite(r.rate) ? r.rate : r.price) : (isFinite(r.amount) ? r.amount : r.price);
+      var v = valueForMethod(r, rec.params.method);
       if (!isFinite(v) || v <= 0) return;
       if (lim > 0 && v > lim + 1e-9) return;      // 超最高限价/最高折扣率不计入有效
       valid += 1;
@@ -229,103 +231,62 @@
 
   /* ------------------------- 解析 ------------------------- */
 
-  var HEAD_KEYS = [
-    { key: 'section', re: /分标名称|分标|标段|标包名称/ },
-    { key: 'pkg', re: /分包名称|分包|包号|标包|包名称/ },
-    { key: 'bidder', re: /投标人名称|投标人|供应商|投标单位|单位名称|厂家名称|厂家/ },
-    { key: 'price', re: /投标价格|投标报价|评标价|报价|价格|折扣率/ }
-  ];
-
-  function classifyHeader(value) {
-    var s = String(value == null ? '' : value).replace(/\s+/g, '');
-    if (!s) return '';
-    // 编号类最先判，否则「分标编号」会抢走「分标名称」
-    if (/分标编号|标段编号|标包编号|采购编号|招标编号|项目编号/.test(s)) return 'sectionCode';
-    // 分包要最先判，否则「分包名称」会被当成投标人
-    if (/分包|包号|标包|包名称/.test(s)) return 'pkg';
-    if (/分标|标段/.test(s)) return 'section';
-    if (/^(投标人|供应商|投标单位|厂家|厂商|公司|单位)?名称$/.test(s)) return 'bidder';
-    if (/投标人|供应商|投标单位|厂家名称|生产厂家|厂商|公司名称|单位名称/.test(s)) return 'bidder';
-    if (/投标价格|投标报价|评标价|报价|价格|金额|总价/.test(s)) return 'price';
-    if (/折扣率|折扣|费率/.test(s)) return 'rate';
-    return '';
-  }
-
-  function findHeader(rows) {
-    var best = { index: -1, map: null, score: 0 };
-    var limit = Math.min(15, rows.length);
-    for (var i = 0; i < limit; i++) {
-      var map = {};
-      var score = 0;
-      (rows[i] || []).forEach(function (cell, ci) {
-        var key = classifyHeader(cell);
-        if (key && map[key] === undefined) { map[key] = ci; score += 1; }
-      });
-      if (map.price === undefined && map.rate !== undefined) map.price = map.rate;
-      if (map.bidder !== undefined && map.price !== undefined && score > best.score) {
-        best = { index: i, map: map, score: score };
-      }
-    }
-    return best;
-  }
+  function findHeader(rows) { return P.findHeader(rows, 15); }
+  function guessColumns(rows) { return P.guessColumns(rows); }
+  function parsePriceCell(value, opts) { return P.parsePrice(value, opts); }
 
   /**
-   * 没有表头时的列推断：找“能解析成正数的列”当报价、“最长中文文本列”当投标人，
-   * 其余列里含“包”的当分包，首列当分标。
+   * 一条原始报价按当前分标方法解析。
+   * 多标段里方法可以随时切换，因此同时保存金额列/折扣率列的原始单元格，
+   * 计算和统计时再按方法选择并换算单位（元/万元/万、百分比）。
    */
-  function guessColumns(rows) {
-    for (var i = 0; i < Math.min(5, rows.length); i++) {
-      var row = rows[i] || [];
-      if (row.length < 3) continue;
-      var priceCol = -1, bidderCol = -1, bidderLen = 0;
-      for (var c = 0; c < row.length; c++) {
-        var raw = row[c];
-        var s = String(raw == null ? '' : raw).trim();
-        if (!s) continue;
-        if (priceCol < 0 && typeof raw === 'number' && isFinite(raw) && raw > 0) priceCol = c;
-        else if (priceCol < 0 && /^\d[\d.,]*$/.test(s) && E.num(s) > 0) priceCol = c;
-        if (s.length > bidderLen && /[\u4e00-\u9fa5]/.test(s)) { bidderLen = s.length; bidderCol = c; }
-      }
-      if (priceCol < 0 || bidderCol < 0 || bidderCol === priceCol) continue;
-      var pkgCol = -1;
-      for (var k = 1; k < row.length; k++) {
-        if (k === bidderCol || k === priceCol) continue;
-        if (/包|标段/.test(String(row[k] == null ? '' : row[k]))) { pkgCol = k; break; }
-      }
-      if (pkgCol < 0 && row.length >= 4) pkgCol = 1;
-      var map = { section: 0, pkg: pkgCol, bidder: bidderCol, price: priceCol };
-      return { index: i, map: map, score: 2 };
+  function valueForMethod(row, method) {
+    var mm = E.methodMeta(method);
+    var isRate = mm.rate;
+    var isYuan = mm.unit === '元';
+    function tryParse(v, opts) {
+      if (v === undefined || v === null || v === '') return NaN;
+      return P.parsePrice(v, opts);
     }
-    return { index: -1, map: null, score: 0 };
-  }
-
-  function parsePriceCell(value) {
-    if (typeof value === 'number') return isFinite(value) && value > 0 ? value : NaN;
-    var s = String(value == null ? '' : value).trim();
-    if (!s) return NaN;
-    if (/不开标|未开标|未报价|无报价|放弃|废标/.test(s)) return NaN;
-    var n = E.num(s.replace(/万元|元|￥|¥|[（）()]/g, ''));
-    return isFinite(n) && n > 0 ? n : NaN;
+    var v;
+    if (isRate) {
+      v = tryParse(row.rawRate, { isDiscount: true, percent: row.ratePct });
+      if (isFinite(v)) return v;
+      v = tryParse(row.rawAmount, { isDiscount: true, percent: row.amountPct });
+      if (isFinite(v)) return v;
+    } else {
+      v = tryParse(row.rawAmount, { isYuan: isYuan, unit: row.amountUnit, percent: row.amountPct });
+      if (isFinite(v)) return v;
+      v = tryParse(row.rawRate, { isYuan: isYuan, unit: row.rateUnit, percent: row.ratePct });
+      if (isFinite(v)) return v;
+    }
+    // 兼容旧数据/手工构造的行（没有 raw 字段）
+    return isRate ? (isFinite(row.rate) ? row.rate : row.price)
+      : (isFinite(row.amount) ? row.amount : row.price);
   }
 
   /** 解析一个工作表，按分标名称分组 */
   function parseSheet(sheet, fileName) {
     var rows = sheet.rows || [];
+    var pct = sheet.pct || null;
     var header = findHeader(rows);
     if (header.index < 0) header = guessColumns(rows);
     var map, start;
     if (header.index >= 0 && header.map && header.map.bidder !== undefined && header.map.price !== undefined) {
       map = header.map;
+      if (map.pkg === undefined && map.packageName !== undefined) map.pkg = map.packageName;
       start = header.index + 1;
     } else {
       map = { section: 0, pkg: 1, bidder: 2, price: 3 };
       start = 0;
     }
+    var headerRow = header.index >= 0 ? (rows[header.index] || []) : [];
 
     // 折扣率列 / 价格列分开记，计算时按方法取
     var rateCol = map.rate;
     var priceCol = map.price;
-    var onlyRate = (rateCol !== undefined && priceCol === rateCol);
+    var amountUnit = priceCol !== undefined ? P.headerUnit(headerRow[priceCol]) : '';
+    var rateUnit = rateCol !== undefined ? P.headerUnit(headerRow[rateCol]) : '';
 
     // 没有分标列时（如“序号/包号/名称/金额”），用文件名做分标名称
     var fileSection = String(fileName || '').replace(/\.(xlsx|xlsm|xls)$/i, '').trim();
@@ -355,12 +316,18 @@
       section = section || fileSection || sheet.name || '未分标';
       pkg = pkg || '未分包';
 
-      var amountVal = (!onlyRate && priceCol !== undefined) ? parsePriceCell(row[priceCol]) : NaN;
-      var rateVal = rateCol !== undefined ? parsePriceCell(row[rateCol]) : NaN;
-      var rowPrice = isFinite(amountVal) ? amountVal : (isFinite(rateVal) ? rateVal : parsePriceCell(rawPrice));
-
       if (!groups.has(section)) groups.set(section, []);
-      groups.get(section).push({ pkg: pkg, bidder: bidder, price: rowPrice, amount: amountVal, rate: rateVal, raw: rawPrice });
+      groups.get(section).push({
+        pkg: pkg,
+        bidder: bidder,
+        rawAmount: priceCol !== undefined ? row[priceCol] : '',
+        rawRate: rateCol !== undefined ? row[rateCol] : '',
+        amountUnit: amountUnit,
+        rateUnit: rateUnit,
+        amountPct: !!(pct && pct[i] && pct[i][priceCol]),
+        ratePct: !!(pct && pct[i] && pct[i][rateCol]),
+        raw: rawPrice
+      });
     }
 
     var out = [];
@@ -375,35 +342,54 @@
   async function handleFiles(files) {
     var list = Array.prototype.slice.call(files || []);
     if (!list.length) return;
-    var added = 0, skipped = 0, dup = 0;
+    var added = 0, skipped = 0, dup = 0, dupFiles = 0;
 
     for (var i = 0; i < list.length; i++) {
       var file = list[i];
+      if (file.size > 150 * 1024 * 1024 &&
+        !confirm('「' + file.name + '」约 ' + (file.size / 1048576).toFixed(1) + ' MB，解析可能较慢并占用大量内存，是否继续？')) {
+        continue;
+      }
       var isWeb = /\.(mhtml|mht|html?)$/i.test(file.name);
-      if (!/\.xlsx$/i.test(file.name) && !isWeb) { toast('仅支持 .xlsx / .mhtml：' + file.name, true); continue; }
+      var isXls = /\.xls$/i.test(file.name);
+      if (!/\.xlsx$/i.test(file.name) && !isXls && !isWeb) {
+        toast('仅支持 .xlsx / .xls / .mhtml：' + file.name, true);
+        continue;
+      }
+      var sig = P.fileSignature(file);
+      if (sig && state.seenFiles[sig]) {
+        dupFiles += 1;
+        continue;
+      }
       var wb;
       try {
+        var bytes = new Uint8Array(await file.arrayBuffer());
         if (isWeb) {
-          var tableRows = X.readTableFile(new Uint8Array(await file.arrayBuffer()), file.name);
+          var tableRows = X.readTableFile(bytes, file.name);
           if (!tableRows || tableRows.length < 2) throw new Error('网页里没有找到表格');
           wb = { sheets: [{ name: file.name.replace(/\.[^.]+$/, ''), rows: tableRows }] };
+        } else if (isXls) {
+          wb = await X.readXlsWorkbook(bytes);
         } else {
-          wb = await X.readWorkbook(new Uint8Array(await file.arrayBuffer()));
+          wb = await X.readWorkbook(bytes);
         }
       } catch (err) {
         console.error(err);
         toast('读取失败：' + file.name + '（' + err.message + '）', true);
         continue;
       }
+      var parsedAny = false;
       (wb.sheets || []).forEach(function (sheet) {
         var parsed = parseSheet(sheet, file.name);
         skipped += parsed.skipped;
         parsed.groups.forEach(function (g) {
           if (!g.rows.length) return;
-          if (mergeRecord(g, file.name)) dup += 1;
+          parsedAny = true;
+          if (mergeRecord(g, file.name, sig)) dup += 1;
           added += 1;
         });
       });
+      if (parsedAny && sig) state.seenFiles[sig] = true;
     }
 
     state.result = null;
@@ -413,33 +399,52 @@
     renderRecords();
     refreshBidderList();
     saveMeta();
-    toast('已解析 ' + added + ' 个分标' + (skipped ? '，跳过 ' + skipped + ' 行' : '') + (dup ? '，' + dup + ' 个分标已合并' : ''));
+    toast('已解析 ' + added + ' 个分标' + (skipped ? '，跳过 ' + skipped + ' 行' : '') +
+      (dup ? '，' + dup + ' 个分标已合并' : '') + (dupFiles ? '，' + dupFiles + ' 个重复文件已跳过' : ''));
   }
 
   /** 同名分标合并；返回 true 表示发生了合并 */
-  function mergeRecord(group, fileName) {
+  function mergeRecord(group, fileName, sig) {
     var exist = state.records.filter(function (r) { return r.section === group.section; })[0];
     if (exist) {
-      group.rows.forEach(function (r) { exist.rows.push(r); });
+      var isWeb = /\.(mhtml|mht|html?)$/i.test(fileName);
+      var seen = {};
+      if (isWeb) {
+        exist.rows.forEach(function (r) { seen[(r.pkg || '') + '\u0001' + (r.bidder || '')] = true; });
+      }
+      group.rows.forEach(function (r) {
+        if (isWeb) {
+          var k = (r.pkg || '') + '\u0001' + (r.bidder || '');
+          if (seen[k]) return;
+          seen[k] = true;
+        }
+        exist.rows.push(r);
+      });
       if (exist.sources.indexOf(fileName + ' / ' + group.sheetName) < 0) {
         exist.sources.push(fileName + ' / ' + group.sheetName);
       }
+      if (sig) {
+        if (!exist.fileSigs) exist.fileSigs = [];
+        if (exist.fileSigs.indexOf(sig) < 0) exist.fileSigs.push(sig);
+      }
       return true;
     }
-    var saved = readPreset().map[group.section];
-    var method = (saved && E.METHOD_META[saved.params.method]) ? saved.params.method : state.defaults.method;
-    var params = saved
-      ? E.normalizeParams(Object.assign({}, saved.params, { method: method }))
-      : makeParams(method);
+    // 新导入的分标统一使用页面顶部当前选择的评分方法。
+    // 已保存的参数方案不再在导入时自动覆盖（否则顶部方法会失效），需要时点「载入参数方案」显式恢复。
+    var method = state.defaults.method;
+    var params = makeParams(method);
+    // 含「架空」的导线默认权重 50%，其余沿用页面默认（通常 40%）
+    if (/架空/.test([group.section, group.sheetName, fileName].join(' '))) params.weight = 50;
     state.records.push({
       id: uid(),
       section: group.section,
-      category: (saved && saved.category) || guessCategory(group.section),
+      category: guessCategory(group.section),
       rows: group.rows,
       sources: [fileName + ' / ' + group.sheetName],
       params: params,
-      pkgCaps: saved && saved.pkgCaps ? Object.assign({}, saved.pkgCaps) : {},
-      status: 'idle'
+      pkgCaps: {},
+      status: 'idle',
+      fileSigs: sig ? [sig] : []
     });
     return false;
   }
@@ -786,10 +791,7 @@
         if (mm.rate) params.rateCap = perPkgCap; else params.cap = perPkgCap;
       }
       var rows = list.map(function (r) {
-        var v = mm.rate
-          ? (isFinite(r.rate) ? r.rate : r.amount)
-          : (isFinite(r.amount) ? r.amount : r.rate);
-        if (!isFinite(v)) v = r.price;
+        var v = valueForMethod(r, rec.params.method);
         return { bidder: r.bidder, price: v, section: rec.section, packageName: pkgName };
       });
       var pkgResult = E.computePackage(rows, params, { section: rec.section, packageName: pkgName });
@@ -1121,12 +1123,21 @@
     ];
     var firstParams = records.length ? records[0].params : null;
     var firstMM = firstParams ? E.methodMeta(firstParams.method) : null;
+    var baseItems = [];
+    records.forEach(function (r) {
+      var rmm = E.methodMeta(r.params.method);
+      (r.pkgs || []).forEach(function (p) {
+        baseItems.push({ base: p.base, baseOk: p.baseOk, rate: rmm.rate });
+      });
+    });
+    var baseSummary = P.summarizeBasePrices(baseItems);
     var sheetNameByIdx = {};
     var watchRows = firstParams ? [
       ['项目名称', state.meta.project || '未命名项目'],
       ['开标日期', state.meta.date || ''],
       ['评分方法', firstMM.name],
       ['浮动说明', E.describeC(firstParams)],
+      ['基准价', baseSummary],
       [firstMM.weightPoints ? '价格权值' : '价格权重',
         firstParams.weight + (firstMM.weightPoints ? ' 分' : '%')],
       ['最高限值', firstMM.rate ? '最高折扣率 ' + firstParams.rateCap + '%'
@@ -1139,6 +1150,7 @@
     var sheets = [];
     records.forEach(function (r) {
       var rec = findRecord(r.id);
+      var recRate = E.methodMeta(r.params.method).rate;
       var cat = rec && rec.category ? rec.category : guessCategory(r.section);
       r.pkgs.forEach(function (p) {
         idx += 1;
@@ -1149,7 +1161,7 @@
         summary.push([
           idx, r.section, p.packageName, cText(r.params),
           p.count, p.validCount, p.effectiveCount,
-          p.baseOk ? E.round(p.base, 6) : '', p.winner ? p.winner.finalScore : '',
+          p.baseOk ? E.round(p.base, 6) + (recRate ? '%' : '') : '', p.winner ? p.winner.finalScore : '',
           winnerCell, p.capUsed > 0 ? p.capUsed : ''
         ]);
 
@@ -1159,9 +1171,11 @@
             return String(row.bidder).toLowerCase().indexOf(String(w).trim().toLowerCase()) >= 0;
           })[0] || row.bidder;
           watchIdx += 1;
+          var wPrice = (recRate && row.price != null && row.price !== '') ? String(row.price) + '%' : row.price;
+          var wBase = p.baseOk ? E.round(p.base, 6) + (recRate ? '%' : '') : '';
           var wline = [
             watchIdx, term, r.section, p.packageName, row.bidder,
-            row.price, p.baseOk ? E.round(p.base, 6) : '',
+            wPrice, wBase,
             row.dev == null ? '' : E.round(row.dev * 100, 2),
             row.valid ? row.priceScore : '',
             row.valid ? row.finalScore : '',
@@ -1393,6 +1407,7 @@
       if (!state.records.length) return;
       if (!confirm('确定清空已解析的 ' + state.records.length + ' 个分标？')) return;
       state.records = [];
+      state.seenFiles = {};
       state.result = null;
       state.stale = false;
       el.resultCard.hidden = true;
@@ -1407,7 +1422,7 @@
 
     $('mMethod').addEventListener('change', function () {
       state.defaults.method = $('mMethod').value;
-      $('mMethodHint').textContent = '新导入的分标默认使用：' + meta(state.defaults.method).name;
+      $('mMethodHint').textContent = '导入时按此评分方法：' + meta(state.defaults.method).name;
     });
     $('mWeight').addEventListener('input', function () {
       state.defaults.weight = E.num($('mWeight').value);
@@ -1428,7 +1443,11 @@
       var del = e.target.closest('[data-del]');
       if (del) {
         var id = del.getAttribute('data-del');
+        var removed = findRecord(id);
         state.records = state.records.filter(function (r) { return r.id !== id; });
+        if (removed && removed.fileSigs) {
+          removed.fileSigs.forEach(function (sig) { delete state.seenFiles[sig]; });
+        }
         state.result = null;
         el.resultCard.hidden = true;
         renderRecords();
@@ -1439,21 +1458,6 @@
       if (edit) { openParamDialog(findRecord(edit.getAttribute('data-edit'))); return; }
       var caps = e.target.closest('[data-caps]');
       if (caps) { openParamDialog(findRecord(caps.getAttribute('data-caps'))); return; }
-    });
-
-    $('applyAll').addEventListener('click', function () {
-      if (!state.records.length) { toast('没有分标可应用', true); return; }
-      var method = state.defaults.method;
-      state.records.forEach(function (r) {
-        var next = makeParams(method);
-        next.cap = r.params.cap;
-        next.n1 = r.params.n1;
-        next.n2 = r.params.n2;
-        r.params = E.normalizeParams(next);
-      });
-      renderRecords();
-      markStale();
-      toast('已把「' + meta(method).name + '」应用到 ' + state.records.length + ' 个分标');
     });
 
     // 关注厂家
@@ -1567,4 +1571,3 @@
     init();
   }
 })();
-

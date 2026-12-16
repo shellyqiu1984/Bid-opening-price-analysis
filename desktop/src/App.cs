@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
@@ -179,9 +179,11 @@ namespace SgccBidAnalyzer
             Directory.CreateDirectory(dir);
 
             string[] names = { "batch.html", "batch.css", "batch.js", "batch-engine.js", "xlsx-lite.js",
+                               "parse-common.js",
                                "multi.html", "multi.css", "multi.js", "index.html",
                                "win.html", "win.css", "win.js", "stat.html", "stat.js", "pdf-table.js",
-                               "vendor/pdf.min.js", "vendor/pdf.worker.min.js" };
+                               "vendor/pdf.min.js", "vendor/pdf.worker.min.js",
+                               "vendor/xlsx.full.min.js" };
             Assembly asm = Assembly.GetExecutingAssembly();
 
             foreach (string name in names)
@@ -204,4 +206,3 @@ namespace SgccBidAnalyzer
         }
     }
 }
-
