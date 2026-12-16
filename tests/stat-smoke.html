@@ -45,6 +45,11 @@
       '中标结果统计页有页面眉头', pageHead ? pageHead.textContent.trim().slice(0, 30) : '');
     ok(!!pageHead && !!pageHead.querySelector('.b-page-icon') && !!pageHead.querySelector('.b-page-sub'),
       '页面眉头含图标和说明');
+    ok(d.body.classList.contains('b-body'), '使用与单标段一致的页面主题配色');
+    ok(!!d.querySelector('.b-card-head .b-head-actions'), '卡片操作区使用统一布局');
+    var statusLine = d.querySelector('.b-statusline');
+    ok(!!statusLine && w.getComputedStyle(statusLine).backgroundColor !== 'rgba(0, 0, 0, 0)',
+      '空状态提示条有背景样式');
 
     mark('pdf');
     var buf = await xhrBuffer('../.fixtures/中标结果样例.pdf');

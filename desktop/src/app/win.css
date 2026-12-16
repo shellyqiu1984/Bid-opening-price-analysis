@@ -3,31 +3,31 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
-  margin: 4px 0 18px;
+  margin: 4px 18px 18px;
 }
 .m-metric {
-  background: #f8fafc;
-  border: 1px solid #e6ebf2;
-  border-radius: 10px;
+  background: linear-gradient(180deg, #fbfdff, #f7faff);
+  border: 1px solid var(--b-line);
+  border-radius: 8px;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.m-metric span { font-size: 12.5px; color: #6b7a90; }
-.m-metric b { font-size: 20px; color: #22304a; font-variant-numeric: tabular-nums; }
-.m-metric small { font-size: 12px; color: #93a1b5; }
+.m-metric span { font-size: 12.5px; color: var(--b-muted); }
+.m-metric b { font-size: 20px; color: var(--b-ink); font-variant-numeric: tabular-nums; }
+.m-metric small { font-size: 12px; color: var(--b-muted); }
 
 .w-sub {
   font-size: 14.5px;
   font-weight: 600;
-  color: #22304a;
-  margin: 20px 0 10px;
+  color: var(--b-ink-2);
+  margin: 20px 18px 10px;
   padding-left: 10px;
-  border-left: 3px solid #4a7cf6;
+  border-left: 3px solid var(--b-blue);
 }
 
-.w-empty { text-align: center; color: #93a1b5; padding: 18px 0; }
+.w-empty { text-align: center; color: var(--b-muted); padding: 18px 0; }
 
 /* 比对公司名过长时换行 */
 .b-result-table td { vertical-align: middle; }
@@ -39,15 +39,29 @@
   gap: 10px;
   flex-wrap: wrap;
   margin: 6px 0 14px;
+  padding: 0 18px;
 }
-.w-watchline > span { font-size: 13px; color: #6b7a90; }
+.w-watchline > span { font-size: 13px; color: var(--b-muted); }
 .w-watchline input {
   width: 260px;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid #d8e0ea;
+  border: 1px solid var(--b-line);
   border-radius: 8px;
+  color: var(--b-ink);
+  background: #fff;
   font-size: 13px;
+}
+
+.b-statusline {
+  margin: 0 18px 12px;
+  padding: 8px 12px;
+  border: 1px solid #dbe8fb;
+  border-radius: 8px;
+  background: #f4f8ff;
+  color: #3b5677;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 /* 不一致行浅红提示 */
@@ -58,24 +72,24 @@
   display: flex;
   gap: 26px;
   flex-wrap: wrap;
-  margin: 4px 0 12px;
+  margin: 4px 18px 12px;
   padding: 10px 14px;
-  background: #f6f9fe;
-  border: 1px solid #e3ecf9;
+  background: #f7faff;
+  border: 1px solid #e1ecfb;
   border-radius: 8px;
   font-size: 13px;
-  color: #5b6b82;
+  color: var(--b-ink-2);
 }
-.w-meta b { color: #22304a; font-weight: 600; }
+.w-meta b { color: var(--b-ink); font-weight: 600; }
 .w-meta[hidden] { display: none; }
 /* 物资类别分组标题 */
 .w-cat {
-  margin: 16px 0 8px;
+  margin: 16px 18px 8px;
   font-size: 14px;
   font-weight: 600;
-  color: #22304a;
+  color: var(--b-ink-2);
   padding: 6px 10px;
-  background: #eef4ff;
-  border-left: 3px solid #4a7cf6;
+  background: var(--b-blue-soft);
+  border-left: 3px solid var(--b-blue);
   border-radius: 6px;
 }
