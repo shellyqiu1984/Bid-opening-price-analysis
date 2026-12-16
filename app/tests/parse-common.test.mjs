@@ -95,11 +95,11 @@ test('排名文字归一', () => {
   assert.equal(P.rankNumber(''), 0);
 });
 
-test('基准价表头汇总：同值显示、多值提示看下表', () => {
+test('基准价表头汇总：同值显示、不追加 %、多值提示看下表', () => {
   assert.equal(P.summarizeBasePrices([
     { base: 96.287787, baseOk: true, rate: true },
     { base: 96.287787, baseOk: true, rate: true }
-  ]), '96.287787%');
+  ]), '96.287787');
   assert.equal(P.summarizeBasePrices([
     { base: 100.73875, baseOk: true, rate: false },
     { base: 100.73875, baseOk: true, rate: false }

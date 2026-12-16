@@ -40,6 +40,12 @@
   w.HTMLAnchorElement.prototype.click = function () { downloads.push(this.download || ''); };
 
   try {
+    var pageHead = d.querySelector('.b-page-head');
+    ok(!!pageHead && pageHead.querySelector('h1').textContent.trim() === '中标结果统计',
+      '中标结果统计页有页面眉头', pageHead ? pageHead.textContent.trim().slice(0, 30) : '');
+    ok(!!pageHead && !!pageHead.querySelector('.b-page-icon') && !!pageHead.querySelector('.b-page-sub'),
+      '页面眉头含图标和说明');
+
     mark('pdf');
     var buf = await xhrBuffer('../.fixtures/中标结果样例.pdf');
     var dt = new w.DataTransfer();

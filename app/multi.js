@@ -1111,6 +1111,14 @@
 
   /** 组装一个工作簿（包汇总 + 每个分包一张明细表） */
   function buildExportWorkbook(records) {
+    var unitSet = {};
+    records.forEach(function (r) {
+      unitSet[E.methodMeta(r.params.method).unit] = true;
+    });
+    var unitKeys = Object.keys(unitSet);
+    var commonUnit = unitKeys.length === 1 ? unitKeys[0] : '';
+    var baseHeader = '基准价' + (commonUnit ? '(' + commonUnit + ')' : '');
+    var priceHeader = '报价' + (commonUnit ? '(' + commonUnit + ')' : '');
     var used = { '包汇总': true, '关注厂家': true };
     var summary = [
       ['项目名称', state.meta.project || '未命名项目'],
@@ -1119,7 +1127,7 @@
       ['导出时间', new Date().toLocaleString('zh-CN', { hour12: false })],
       [],
       ['序号', '分标名称', '分包名称', 'C值', '投标人数', '有效投标人', '区间内家数',
-        '基准价', '最高得分', '第一名', '限价']
+        baseHeader, '最高得分', '第一名', '限价']
     ];
     var firstParams = records.length ? records[0].params : null;
     var firstMM = firstParams ? E.methodMeta(firstParams.method) : null;
@@ -1144,13 +1152,12 @@
         : '最高投标价 ' + firstParams.cap + ' ' + firstMM.unit],
       []
     ] : [];
-    watchRows.push(['序号', '关注厂家', '分标名称', '分包名称', '投标人名称', '报价', '基准价', '偏差率(%)', '价格分(百分制)', '最终得分', '得分排名', '排名', '有效投标人', '备注']);
+    watchRows.push(['序号', '关注厂家', '分标名称', '分包名称', '投标人名称', priceHeader, baseHeader, '偏差率(%)', '价格分(百分制)', '最终得分', '得分排名', '排名', '有效投标人', '备注']);
     var watchIdx = 0;
     var idx = 0;
     var sheets = [];
     records.forEach(function (r) {
       var rec = findRecord(r.id);
-      var recRate = E.methodMeta(r.params.method).rate;
       var cat = rec && rec.category ? rec.category : guessCategory(r.section);
       r.pkgs.forEach(function (p) {
         idx += 1;
@@ -1161,7 +1168,7 @@
         summary.push([
           idx, r.section, p.packageName, cText(r.params),
           p.count, p.validCount, p.effectiveCount,
-          p.baseOk ? E.round(p.base, 6) + (recRate ? '%' : '') : '', p.winner ? p.winner.finalScore : '',
+          p.baseOk ? E.round(p.base, 6) : '', p.winner ? p.winner.finalScore : '',
           winnerCell, p.capUsed > 0 ? p.capUsed : ''
         ]);
 
@@ -1171,11 +1178,9 @@
             return String(row.bidder).toLowerCase().indexOf(String(w).trim().toLowerCase()) >= 0;
           })[0] || row.bidder;
           watchIdx += 1;
-          var wPrice = (recRate && row.price != null && row.price !== '') ? String(row.price) + '%' : row.price;
-          var wBase = p.baseOk ? E.round(p.base, 6) + (recRate ? '%' : '') : '';
           var wline = [
             watchIdx, term, r.section, p.packageName, row.bidder,
-            wPrice, wBase,
+            row.price, p.baseOk ? E.round(p.base, 6) : '',
             row.dev == null ? '' : E.round(row.dev * 100, 2),
             row.valid ? row.priceScore : '',
             row.valid ? row.finalScore : '',

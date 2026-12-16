@@ -91,7 +91,12 @@
     }
     if (rowIdx < 0) return null;
     var row = sheet.rows[rowIdx] || [];
-    return { price: String(row[cPrice] == null ? '' : row[cPrice]), base: String(row[cBase] == null ? '' : row[cBase]) };
+    return {
+      price: String(row[cPrice] == null ? '' : row[cPrice]),
+      base: String(row[cBase] == null ? '' : row[cBase]),
+      priceLabel: head[cPrice] || '',
+      baseLabel: head[cBase] || ''
+    };
   }
   function baseFromSummarySheet(sheet) {
     var h = headerIdx(sheet); if (h < 0) return null;
@@ -105,7 +110,7 @@
     }
     if (cBase < 0) return null;
     var row = (sheet.rows || [])[h + 1] || [];
-    return String(row[cBase] == null ? '' : row[cBase]);
+    return { label: head[cBase] || '', value: String(row[cBase] == null ? '' : row[cBase]) };
   }
 
   try {
@@ -142,14 +147,17 @@
         var ord1 = infoOrder(watch1);
         var fi = ord1.indexOf('浮动说明'), bi = ord1.indexOf('基准价'), wi = ord1.indexOf('价格权重');
         ok(bi === fi + 1 && wi === bi + 1, '单标段：浮动说明 → 基准价 → 价格权重', ord1.join('|'));
-        ok(String(infoVal(watch1, '基准价')) === '91.75%', '单标段：关注厂家表头基准价带 %', infoVal(watch1, '基准价'));
+        ok(String(infoVal(watch1, '基准价')) === '91.75', '单标段：关注厂家表头基准价数值不带 %', infoVal(watch1, '基准价'));
         var one1 = firstTitleRow(watch1, '乙');
-        ok(one1 && /%$/.test(one1.price) && /%$/.test(one1.base), '单标段：关注厂家报价/基准价带 %', one1 ? one1.price + ' / ' + one1.base : '');
-        ok(one1 && one1.price === '98.5%' && one1.base === '91.75%', '单标段：关注厂家数值正确', one1 ? one1.price + ' / ' + one1.base : '');
+        ok(one1 && one1.priceLabel === '报价(%)' && one1.baseLabel === '基准价(%)',
+          '单标段：关注厂家列头带 %', one1 ? one1.priceLabel + ' / ' + one1.baseLabel : '');
+        ok(one1 && one1.price === '98.5' && one1.base === '91.75',
+          '单标段：关注厂家数值不带 %', one1 ? one1.price + ' / ' + one1.base : '');
       }
       if (sum1) {
         var s1 = baseFromSummarySheet(sum1);
-        ok(s1 === '91.75%', '单标段：包汇总基准价带 %', s1);
+        ok(s1 && s1.label === '基准价(%)' && s1.value === '91.75',
+          '单标段：包汇总列头带 %、数值不带 %', s1 ? s1.label + '=' + s1.value : '');
       }
     }
 
@@ -187,14 +195,17 @@
           var ord2 = infoOrder(watch2);
           var fi2 = ord2.indexOf('浮动说明'), bi2 = ord2.indexOf('基准价'), wi2 = ord2.indexOf('价格权重');
           ok(bi2 === fi2 + 1 && wi2 === bi2 + 1, '多标段：浮动说明 → 基准价 → 价格权重', ord2.join('|'));
-          ok(String(infoVal(watch2, '基准价')) === '91.75%', '多标段：关注厂家表头基准价带 %', infoVal(watch2, '基准价'));
+          ok(String(infoVal(watch2, '基准价')) === '91.75', '多标段：关注厂家表头基准价数值不带 %', infoVal(watch2, '基准价'));
           var one2 = firstTitleRow(watch2, '乙');
-          ok(one2 && /%$/.test(one2.price) && /%$/.test(one2.base), '多标段：关注厂家报价/基准价带 %', one2 ? one2.price + ' / ' + one2.base : '');
-          ok(one2 && one2.price === '98.5%' && one2.base === '91.75%', '多标段：关注厂家数值正确', one2 ? one2.price + ' / ' + one2.base : '');
+          ok(one2 && one2.priceLabel === '报价(%)' && one2.baseLabel === '基准价(%)',
+            '多标段：关注厂家列头带 %', one2 ? one2.priceLabel + ' / ' + one2.baseLabel : '');
+          ok(one2 && one2.price === '98.5' && one2.base === '91.75',
+            '多标段：关注厂家数值不带 %', one2 ? one2.price + ' / ' + one2.base : '');
         }
         if (sum2) {
           var s2 = baseFromSummarySheet(sum2);
-          ok(s2 === '91.75%', '多标段：包汇总基准价带 %', s2);
+          ok(s2 && s2.label === '基准价(%)' && s2.value === '91.75',
+            '多标段：包汇总列头带 %、数值不带 %', s2 ? s2.label + '=' + s2.value : '');
         }
       }
     }

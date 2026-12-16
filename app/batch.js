@@ -1378,11 +1378,9 @@
         var term = state.watch.filter(function (w) {
           return normName(r.bidder).indexOf(normName(w)) >= 0;
         })[0] || r.bidder;
-        var linePrice = (mm.rate && r.price != null && r.price !== '') ? String(r.price) + '%' : r.price;
-        var lineBase = pkg.baseOk ? E.round(pkg.base, 6) + (mm.rate ? '%' : '') : '';
         var line = [
           idx, term, pkg.section, pkg.packageName, r.bidder,
-          linePrice, lineBase,
+          r.price, pkg.baseOk ? E.round(pkg.base, 6) : '',
           r.dev == null ? '' : E.round(r.dev * 100, 2),
           r.valid ? r.priceScore : '',
           r.valid ? r.finalScore : '',
@@ -1485,7 +1483,7 @@
         var winName = p.winner ? p.winner.bidder : '';
         summary.push([
           i + 1, p.section, p.packageName, p.count, p.validCount, p.effectiveCount,
-          p.baseOk ? E.round(p.base, 6) + (rate ? '%' : '') : '', p.winner ? p.winner.finalScore : '',
+          p.baseOk ? E.round(p.base, 6) : '', p.winner ? p.winner.finalScore : '',
           matchesWatch(winName) ? { v: winName, fill: 'yellow' } : winName
         ]);
       });

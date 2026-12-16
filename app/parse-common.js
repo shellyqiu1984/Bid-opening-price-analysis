@@ -204,8 +204,8 @@
 
   /**
    * 汇总多个标包的基准价，用于「关注厂家」表头信息块。
-   * 所有包同值（且同为折扣率/同金额口径）时显示该值；无有效基准价返回空；
-   * 多包基准价不同则提示看下方基准价列，避免单值误导。
+   * 所有包同值（且同为折扣率/同金额口径）时显示该数值（不带 %，单位在列头/方法名中体现）；
+   * 无有效基准价返回空；多包基准价不同则提示看下方基准价列，避免单值误导。
    * items: [{ base, baseOk, rate }]
    */
   function summarizeBasePrices(items) {
@@ -220,7 +220,7 @@
       return x.rate === first.rate && Math.abs(x.v - first.v) <= 1e-9;
     });
     if (!same) return '见下表';
-    return String(first.v) + (first.rate ? '%' : '');
+    return String(first.v);
   }
 
   return {
