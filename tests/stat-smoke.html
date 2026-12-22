@@ -80,7 +80,7 @@
 
     /* ---------- 4 份不同模板的中标公示 PDF ---------- */
     mark('pdf4');
-    var others = ['中标_东北.pdf', '中标_华北.pdf', '中标_华中川渝.pdf', '中标_西北.pdf', '中标_document.pdf'];
+    var others = ['中标_东北.pdf', '中标_华北.pdf', '中标_华中川渝.pdf', '中标_西北.pdf', '中标_document.pdf', '预中标通知书.pdf'];
     var expectedProject = {
       '中标_华中川渝.pdf': '国家电网有限公司2026年华中、川渝区域第二次联合采购低压电力电缆、10kV电力电缆、架空绝缘导线框架协议（协议库存）公开招标采购项目',
       '中标_document.pdf': '国家电网有限公司2026年华东区域第二次联合采购低压电力电缆、10kV电力电缆、架空绝缘导线框架协议（协议库存）公开招标采购'
@@ -98,6 +98,10 @@
         var projectEl = $('statMeta').querySelector('.w-meta-item b');
         ok(!!projectEl && projectEl.textContent === expectedProject[others[oi]],
           others[oi] + ' 项目名称提取完整、不带公示正文', projectEl ? projectEl.textContent : '');
+      }
+      if (others[oi] === '预中标通知书.pdf') {
+        ok($('mPkg').textContent === '451', '预中标通知书解析出 451 个中标包（453 行含 2 行流标）', $('mPkg').textContent);
+        ok($('mBidder').textContent === '227', '预中标通知书解析出 227 家中标厂家', $('mBidder').textContent);
       }
       if (others[oi] === '中标_document.pdf') {
         ok($('mPkg').textContent === '368', '华东公示解析出 368 个包', $('mPkg').textContent);

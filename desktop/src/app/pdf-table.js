@@ -75,17 +75,50 @@
     }
     if (!best) return null;
 
-    var band = items.filter(function (o) { return Math.abs(o.y - best.y) <= 20; });
-    // 表头竖排折行向下再扩一点（元）/诺）/序 等短行）
-    var bottomTry = band.reduce(function (m, o) { return Math.min(m, o.y); }, best.y);
-    for (var ex = 0; ex < 3; ex++) {
-      var cand = items.filter(function (o) { return o.y < bottomTry - 1 && o.y >= bottomTry - 12; });
-      if (!cand.length) break;
-      if (cand.some(function (o) { return /\d/.test(o.s) || o.s.length > 8; })) break;
-      band = band.concat(cand);
-      bottomTry = cand.reduce(function (m, o) { return Math.min(m, o.y); }, bottomTry);
+    // 表头按行聚合：只并入表头碎片行（短文字、不含句读、不是数据），避免把正文句子当列
+    function isHeaderLine(arr) {
+      if (!arr.length) return false;
+      return arr.every(function (o) {
+        var s = String(o.s).replace(/\s+/g, '');
+        if (!s || s.length > 14) return false;
+        if (/[，。；：、！？,;:!?]/.test(s)) return false;
+        if (/^\d+$/.test(s)) return false;
+        if (/^包\d+$/.test(s)) return false;
+        return true;
+      });
     }
-    var sorted = band.slice().sort(function (a, b) { return a.x - b.x; });
+    var lines = [];
+    items.forEach(function (o) {
+      var hit = null;
+      for (var li = 0; li < lines.length; li++) { if (Math.abs(lines[li].y - o.y) <= 4) { hit = lines[li]; break; } }
+      if (!hit) { hit = { y: o.y, items: [] }; lines.push(hit); }
+      hit.items.push(o);
+    });
+    lines.sort(function (a, b) { return b.y - a.y; });
+    var anchorLine = null;
+    for (var li2 = 0; li2 < lines.length; li2++) {
+      if (Math.abs(lines[li2].y - best.y) <= 10) { anchorLine = lines[li2]; break; }
+    }
+    var band = anchorLine ? anchorLine.items.slice() : items.filter(function (o) { return Math.abs(o.y - best.y) <= 20; });
+    if (anchorLine) {
+      var edge = anchorLine.y;
+      for (var d = 0; d < 6; d++) {
+        var down = null;
+        lines.forEach(function (l) { if (l.y < edge - 2 && edge - l.y <= 16 && (!down || l.y > down.y)) down = l; });
+        if (!down || !isHeaderLine(down.items)) break;
+        band = band.concat(down.items);
+        edge = down.y;
+      }
+      edge = anchorLine.y;
+      for (var u = 0; u < 4; u++) {
+        var up = null;
+        lines.forEach(function (l) { if (l.y > edge + 2 && l.y - edge <= 16 && (!up || l.y < up.y)) up = l; });
+        if (!up || !isHeaderLine(up.items)) break;
+        band = band.concat(up.items);
+        edge = up.y;
+      }
+    }
+    var sorted = band.slice().sort(function (a, b) { return (a.x - b.x) || (b.y - a.y); });
     var cols = [];
     sorted.forEach(function (it) {
       var last = cols[cols.length - 1];
@@ -144,6 +177,9 @@
     var section = cellText(cells, roles, 'section');
     var pkg = cellText(cells, roles, 'pkg');
     if (pkg.indexOf('-') === 0) { section += '-'; pkg = pkg.replace(/^-\s*/, ''); }
+    // 包号列很窄，长项目单位/名称可能折进这一列，这里只取「包N」
+    var pkgHit = pkg.match(/包\s*\d+/);
+    if (pkgHit) pkg = pkgHit[0].replace(/\s+/g, '');
     if (!bidder || bidder.length < 4 || !/公司|厂|集团|中心|研究所|工作室|事业部/.test(bidder)) return null;
     if (!isFinite(price) || price <= 0) return null;
     if (!section) return null;
@@ -269,7 +305,7 @@
       if (rows.length && i.y > rows[0].y) { leftovers.push(i); return; }
       var nearest = 1e9;
       for (var q = 0; q < rows.length; q++) nearest = Math.min(nearest, Math.abs(rows[q].y - i.y));
-      if (nearest <= 60) leftovers.push(i);
+      if (nearest <= bandHalf + 12) leftovers.push(i);
     });
     if (leftovers.length) {
       var cells = tpl.cols.map(function () { return []; });
@@ -286,11 +322,6 @@
       } else {
         rows.push({ y: 0, pg: pg || 1, cells: cells, _top: true, _bottom: true });
       }
-    }
-    if (head) {
-      rows.forEach(function (r) {
-        if (r.y > head.bottomY - 26) r._cont = true;   // 紧贴表头下的行：上一页被截断的续行
-      });
     }
     rows.forEach(function (r) { r._complete = isCompleteRow(r.cells, tpl.roles); });
     return { template: tpl, rows: rows };
@@ -311,10 +342,6 @@
       changed = false;
       for (var i = 0; i < out.length; i++) {
         var r = out[i];
-        if (r._cont) {
-          var pv = out[i - 1];
-          if (pv) { mergeCells(pv.cells, r.cells); out.splice(i, 1); changed = true; break; }
-        }
         if (r._complete && (!hasRankCol || cellText(r.cells, roles, 'rank'))) continue;
         var prev = out[i - 1], next = out[i + 1];
         var preferPrev = !r._bottom || r._top;

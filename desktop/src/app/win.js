@@ -180,9 +180,12 @@
         }
       }
       if (!section) {
-        var parts = String(sh.name || '').split('-');
-        section = parts.length >= 2 ? parts.slice(0, 2).join('-') : String(sh.name || '');
-        if (parts.length >= 2) pkgName = pkgName || parts[parts.length - 1];
+        var sname = String(sh.name || '');
+        if (/^(包汇总|关注厂家)$/.test(sname.trim())) return;
+        var parts = sname.split('-');
+        if (parts.length < 2) return;                 // 不是「分标-包」明细表，跳过
+        section = parts.slice(0, -1).join('-');
+        pkgName = pkgName || parts[parts.length - 1];
       }
       if (!section) return;
 
