@@ -115,6 +115,8 @@
     ok(!!rowB2.querySelector('input[data-field="f1"]'), '切换后出现 F1 输入框');
     ok(!!rowB2.querySelector('input[data-field="downA"]'), '切换后出现下浮比例 a');
     ok(rowB2.querySelectorAll('input[data-field="n1"]').length === 0, '曲线法不显示 n1');
+    ok(!!rowB2.querySelector('input[data-field="powN"]') && !!rowB2.querySelector('input[data-field="powM"]'), '曲线法显示指数n/指数m 输入');
+    ok((rowB2.querySelector('input[data-field="powN"]') || {}).value !== undefined, '指数n 有可编辑值');
 
     /* ---------- 逐分标设置 C 值 ---------- */
     var cA = d.querySelector('#recordsBody tr[data-id] input[data-field="cRate"]');

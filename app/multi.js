@@ -454,7 +454,7 @@
   function colKeys(method) {
     var kind = meta(method).kind;
     if (kind === 'curve') {
-      return { lower: 'f1', upper: 'f2', float: 'downA', n1: null, n2: null, formula: false, floatKind: 'number' };
+      return { lower: 'f1', upper: 'f2', float: 'downA', n1: 'powN', n2: 'powM', formula: false, floatKind: 'number' };
     }
     if (method === 'inner_mongolia') {
       return { lower: 'w1', upper: 'w2', float: 'imFloat', n1: 'n1', n2: 'n2', formula: false, floatKind: 'imfloat' };
@@ -514,10 +514,10 @@
         : '<span class="m-muted">—</span>';
 
       var n1Cell = keys.n1
-        ? '<input type="number" step="0.01" data-id="' + rec.id + '" data-field="n1" value="' + rec.params.n1 + '">'
+        ? '<input type="number" step="0.01" data-id="' + rec.id + '" data-field="' + keys.n1 + '" value="' + rec.params[keys.n1] + '">'
         : '<span class="m-muted">—</span>';
       var n2Cell = keys.n2
-        ? '<input type="number" step="0.01" data-id="' + rec.id + '" data-field="n2" value="' + rec.params.n2 + '">'
+        ? '<input type="number" step="0.01" data-id="' + rec.id + '" data-field="' + keys.n2 + '" value="' + rec.params[keys.n2] + '">'
         : '<span class="m-muted">—</span>';
 
       var statusCls = rec.status === 'ok' ? 'ok' : (rec.status === 'warn' ? 'warn' : (rec.status === 'err' ? 'err' : 'idle'));
@@ -546,6 +546,20 @@
     }).join('');
 
     el.recordsBody.innerHTML = rowsHtml;
+
+    // 表头：曲线法时 n1/n2 显示为「指数n / 指数m」
+    var anyCurve = state.records.some(function (r) { return meta(r.params.method).kind === 'curve'; });
+    var anyOther = state.records.some(function (r) { return meta(r.params.method).kind !== 'curve'; });
+    var thN1 = document.querySelector('th[data-col="n1"]');
+    var thN2 = document.querySelector('th[data-col="n2"]');
+    if (thN1) {
+      thN1.textContent = anyCurve && !anyOther ? '指数n' : (anyCurve ? 'n1 / 指数n' : 'n1');
+      thN1.title = anyCurve ? '区间平均下浮双边曲线算法：指数 n（≥基准价）' : '';
+    }
+    if (thN2) {
+      thN2.textContent = anyCurve && !anyOther ? '指数m' : (anyCurve ? 'n2 / 指数m' : 'n2');
+      thN2.title = anyCurve ? '区间平均下浮双边曲线算法：指数 m（<基准价）' : '';
+    }
 
     var sumRows = 0, sumValid = 0, sumPkgs = 0;
     state.records.forEach(function (r) {
@@ -581,7 +595,7 @@
       var next = makeParams(newMethod);
       // 尽量保留可复用的同名字段
       Object.keys(next).forEach(function (k) {
-        if (k !== 'method' && old[k] !== undefined && /^(w1|w2|n1|n2|cap|rateCap|weight|abnormalFactor|round2)$/.test(k)) {
+        if (k !== 'method' && old[k] !== undefined && /^(w1|w2|n1|n2|powN|powM|cap|rateCap|weight|abnormalFactor|round2)$/.test(k)) {
           next[k] = old[k];
         }
       });
