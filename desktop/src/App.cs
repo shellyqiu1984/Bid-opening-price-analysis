@@ -41,7 +41,9 @@ namespace SgccBidAnalyzer
         public MainForm()
         {
             Program.Log("ctor");
-            Text = "国网投标价格分析系统 · 批量开标分析";
+            var exeVer = Assembly.GetExecutingAssembly().GetName().Version;
+            Text = "国网投标价格分析系统 · 批量开标分析" +
+                (exeVer == null ? "" : "  v" + exeVer.Major + "." + exeVer.Minor);
             Width = 1440;
             Height = 900;
             MinimumSize = new Size(1100, 700);
