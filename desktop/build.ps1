@@ -3,6 +3,29 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = Join-Path $root 'src'
 $dist = Join-Path $root 'dist\国网投标价格分析系统'
 $sdk = Join-Path $root 'sdk'
+
+# 版本号：从 app/batch.html 页脚读取（vX.Y），自动同步到 exe 文件版本与清单
+$batchHtml = Get-Content (Join-Path $src 'app\batch.html') -Raw -Encoding UTF8
+$ver = '1.0'
+if ($batchHtml -match 'v(\d+\.\d+)') { $ver = $Matches[1] }
+$verFull = "$ver.0.0"
+$asmPath = Join-Path $src 'AssemblyInfo.cs'
+$asmText = @"
+using System.Reflection;
+
+[assembly: AssemblyTitle("国网投标价格分析系统")]
+[assembly: AssemblyDescription("国网投标价格分析系统 · 批量开标分析")]
+[assembly: AssemblyProduct("国网投标价格分析系统")]
+[assembly: AssemblyCompany("")]
+[assembly: AssemblyVersion("$verFull")]
+[assembly: AssemblyFileVersion("$verFull")]
+"@
+Set-Content -Path $asmPath -Value $asmText -Encoding UTF8
+$mfPath = Join-Path $src 'app.manifest'
+$mfText = Get-Content $mfPath -Raw -Encoding UTF8
+$mfText = [regex]::Replace($mfText, '(<assemblyIdentity[^>]*version=")[^"]+(")', '1' + $verFull + '2')
+Set-Content -Path $mfPath -Value $mfText -Encoding UTF8
+Write-Host "版本号：v$ver（exe 文件版本 $verFull）"
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 
