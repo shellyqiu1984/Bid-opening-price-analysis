@@ -39,7 +39,7 @@ tests/                      浏览器端冒烟测试（Edge 无头模式，无�
 
 **网页版**：打开 `app/index.html`（Chrome / Edge）。
 
-**桌面版**（单文件 exe，离线运行）：
+**桌面版**（单文件 exe，离线运行；exe 文件版本、窗口标题随页面版本自动同步）：
 
 ```powershell
 cd desktop
